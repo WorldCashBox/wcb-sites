@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: sites
+      POSTGRES_PASSWORD: sites
+      POSTGRES_DB: wcb_sites
+    ports:
+      - "5434:5432"
+    volumes:
+      - sites_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sites -d wcb_sites"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  sites_postgres_data:

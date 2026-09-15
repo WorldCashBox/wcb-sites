@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ErrorDetails(BaseModel):
+    expected: str | None = None
+    actual: str | None = None
+    fields: list[dict[str, str]] | None = None
+
+
+class ErrorBody(BaseModel):
+    code: str
+    message: str
+    request_id: str
+    details: ErrorDetails | None = None
+
+
+class ErrorResponse(BaseModel):
+    error: ErrorBody
+
+
+class SiteOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    org_id: str
+    site_key: str
+    name: str
+    origins: dict[str, Any]
+    active: bool
+
+
+class ContentTypeOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    key: str
+    schema_version: int
+    active: bool
+
+
+class RevisionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    number: int
+    payload: dict[str, Any]
+    payload_checksum: str
+    base_revision_id: uuid.UUID | None
+    created_by: str
+    created_at: datetime
+
+
+class EntryOut(BaseModel):
+    id: uuid.UUID
+    site_key: str
+    content_type: str
+    schema_version: int
+    entry_key: str
+    current_revision: RevisionOut | None
+
+
+class CreateRevisionRequest(BaseModel):
+    base_revision_id: uuid.UUID
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class AuditEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    id: uuid.UUID
+    actor_sub: str
+    action: str
+    entity_type: str
+    entity_id: str
+    result: str
+    request_id: str
+    metadata: dict[str, Any] = Field(
+        validation_alias="metadata_json",
+        serialization_alias="metadata",
+    )
+    created_at: datetime

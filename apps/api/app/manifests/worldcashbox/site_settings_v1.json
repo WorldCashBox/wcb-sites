@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sites.worldcashbox.local/schemas/worldcashbox/site_settings@1",
+  "title": "site_settings@1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "brand_name",
+    "phone",
+    "email",
+    "address",
+    "footer"
+  ],
+  "properties": {
+    "brand_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "phone": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["e164", "display"],
+      "properties": {
+        "e164": {
+          "type": "string",
+          "pattern": "^\\+[1-9][0-9]{7,14}$",
+          "maxLength": 20
+        },
+        "display": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      }
+    },
+    "email": {
+      "type": "string",
+      "format": "email",
+      "maxLength": 254
+    },
+    "address": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["region", "locality", "street", "office"],
+      "properties": {
+        "region": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "locality": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "street": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "office": { "type": "string", "minLength": 1, "maxLength": 120 }
+      }
+    },
+    "footer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contact_copy"],
+      "properties": {
+        "contact_copy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      }
+    }
+  }
+}

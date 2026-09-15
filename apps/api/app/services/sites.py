@@ -1,0 +1,194 @@
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.checksum import payload_checksum
+from app.repositories import (
+    AuditRepository,
+    ContentTypeRepository,
+    EntryRepository,
+    RevisionRepository,
+    SiteRepository,
+)
+from app.security import validate_payload
+
+
+SITE_SETTINGS_SLUG = "site-settings"
+SITE_SETTINGS_CONTENT_TYPE = "site_settings"
+SITE_SETTINGS_ENTRY_KEY = "site:global"
+SITE_SETTINGS_SCHEMA_VERSION = 1
+
+
+class ServiceError(Exception):
+    def __init__(
+        self,
+        status_code: int,
+        code: str,
+        message: str,
+        *,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(code)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+        self.details = details or {}
+
+
+class SitesService:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+        self.sites = SiteRepository(db)
+        self.content_types = ContentTypeRepository(db)
+        self.entries = EntryRepository(db)
+        self.revisions = RevisionRepository(db)
+        self.audit = AuditRepository(db)
+
+    def list_sites(self, org_id: str):
+        return self.sites.list_sites(org_id)
+
+    def list_content_types(self, org_id: str, site_key: str):
+        site = self._require_site(org_id, site_key)
+        return self.content_types.list_for_site(org_id, site.id)
+
+    def get_site_settings_entry(self, org_id: str, site_key: str):
+        site, content_type, entry = self._resolve_site_settings(org_id, site_key)
+        head = self.revisions.get_head(org_id, entry.id)
+        return site, content_type, entry, head
+
+    def create_site_settings_revision(
+        self,
+        *,
+        org_id: str,
+        site_key: str,
+        actor_sub: str,
+        base_revision_id: uuid.UUID,
+        payload: dict[str, Any],
+        request_id: str,
+    ):
+        site, content_type, entry = self._resolve_site_settings(org_id, site_key)
+        errors = validate_payload(content_type.json_schema, payload)
+        if errors:
+            raise ServiceError(
+                422,
+                "schema_validation_failed",
+                "Payload failed schema validation",
+                details={"fields": errors},
+            )
+
+        # Serialize writers on the entry row; uniqueness remains the final guard.
+        locked_entry = self.entries.lock_by_id(org_id, entry.id)
+        if locked_entry is None:
+            raise ServiceError(404, "entry_not_found", "site_settings entry not found")
+
+        head = self.revisions.get_head(org_id, locked_entry.id)
+        if head is None:
+            raise ServiceError(404, "revision_not_found", "Entry has no revisions")
+
+        if head.id != base_revision_id:
+            raise ServiceError(
+                409,
+                "revision_conflict",
+                "Entry was already changed",
+                details={
+                    "expected": str(base_revision_id),
+                    "actual": str(head.id),
+                },
+            )
+
+        previous_payload = dict(head.payload)
+        previous_checksum = head.payload_checksum
+        previous_id = head.id
+        checksum = payload_checksum(payload)
+
+        try:
+            revision = self.revisions.create(
+                org_id=org_id,
+                entry_id=locked_entry.id,
+                number=head.number + 1,
+                payload=payload,
+                payload_checksum=checksum,
+                base_revision_id=base_revision_id,
+                created_by=actor_sub,
+            )
+            self.audit.create(
+                org_id=org_id,
+                site_id=site.id,
+                actor_sub=actor_sub,
+                action="revision.create",
+                entity_type="revision",
+                entity_id=str(revision.id),
+                result="success",
+                request_id=request_id,
+                metadata={
+                    "entry_id": str(locked_entry.id),
+                    "content_type": content_type.key,
+                    "schema_version": content_type.schema_version,
+                    "revision_number": revision.number,
+                    "base_revision_id": str(base_revision_id),
+                    "payload_checksum": checksum,
+                },
+            )
+            self.db.commit()
+            self.db.refresh(revision)
+        except IntegrityError:
+            self.db.rollback()
+            actual = self.revisions.get_head(org_id, locked_entry.id)
+            raise ServiceError(
+                409,
+                "revision_conflict",
+                "Entry was already changed",
+                details={
+                    "expected": str(base_revision_id),
+                    "actual": str(actual.id) if actual else str(base_revision_id),
+                },
+            ) from None
+        except Exception:
+            self.db.rollback()
+            raise
+
+        refreshed_previous = self.revisions.get_by_id(org_id, previous_id)
+        if (
+            refreshed_previous is None
+            or refreshed_previous.payload != previous_payload
+            or refreshed_previous.payload_checksum != previous_checksum
+        ):
+            raise RuntimeError("previous revision mutated unexpectedly")
+
+        return site, content_type, locked_entry, revision
+
+    def list_audit(self, org_id: str, site_key: str, *, limit: int = 50):
+        site = self._require_site(org_id, site_key)
+        return self.audit.list_for_site(org_id, site.id, limit=limit)
+
+    def _require_site(self, org_id: str, site_key: str):
+        site = self.sites.get_by_key(org_id, site_key)
+        if site is None:
+            raise ServiceError(404, "site_not_found", f"Site '{site_key}' not found")
+        return site
+
+    def _resolve_site_settings(self, org_id: str, site_key: str):
+        site = self._require_site(org_id, site_key)
+        content_type = self.content_types.get(
+            org_id, site.id, SITE_SETTINGS_CONTENT_TYPE, SITE_SETTINGS_SCHEMA_VERSION
+        )
+        if content_type is None:
+            raise ServiceError(
+                404,
+                "content_type_not_found",
+                "site_settings@1 is not configured for this site",
+            )
+        entry = self.entries.get_by_key(
+            org_id, site.id, content_type.id, SITE_SETTINGS_ENTRY_KEY
+        )
+        if entry is None:
+            raise ServiceError(
+                404,
+                "entry_not_found",
+                "site_settings entry not found",
+            )
+        return site, content_type, entry
