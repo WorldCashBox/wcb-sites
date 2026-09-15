@@ -308,3 +308,33 @@ def test_cors_wildcard_fails_fast():
             office_jwt_issuer="http://localhost",
         ).validate_runtime_safety()
     config_module.get_settings.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "office_url",
+    [
+        "http://office.example.com",
+        "https://localhost",
+        "https://user:password@office.example.com",
+        "https://office.example.com/base",
+        "https://office.example.com?tenant=wcb",
+        "https://office.example.com:bad",
+    ],
+)
+def test_production_office_url_fails_closed(office_url):
+    from app import config as config_module
+
+    with pytest.raises(RuntimeError, match="OFFICE_URL"):
+        config_module.Settings(
+            app_env="production",
+            office_url=office_url,
+        ).validate_runtime_safety()
+
+
+def test_production_office_url_accepts_https_origin():
+    from app import config as config_module
+
+    config_module.Settings(
+        app_env="production",
+        office_url="https://office.worldcashbox.ru/",
+    ).validate_runtime_safety()

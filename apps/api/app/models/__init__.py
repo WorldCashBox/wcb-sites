@@ -5,6 +5,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKeyConstraint,
     Index,
@@ -25,6 +26,16 @@ class SiteRef(Base):
     __table_args__ = (
         UniqueConstraint("org_id", "site_key", name="uq_site_refs_org_site_key"),
         UniqueConstraint("org_id", "id", name="uq_site_refs_org_id"),
+        UniqueConstraint(
+            "org_id", "registry_id", name="uq_site_refs_org_registry_id"
+        ),
+        CheckConstraint(
+            "(registry_id IS NULL AND registry_version IS NULL AND "
+            "registry_synced_at IS NULL) OR "
+            "(registry_id IS NOT NULL AND registry_version >= 1 AND "
+            "registry_synced_at IS NOT NULL)",
+            name="ck_site_refs_registry_binding",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -38,6 +49,13 @@ class SiteRef(Base):
     )
     active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("true")
+    )
+    registry_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+    registry_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    registry_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

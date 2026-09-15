@@ -33,6 +33,18 @@ class SiteOut(BaseModel):
     name: str
     origins: dict[str, Any]
     active: bool
+    registry_id: uuid.UUID | None = None
+    registry_version: int | None = None
+    registry_synced_at: datetime | None = None
+
+
+class RegistryReconcileOut(BaseModel):
+    remote_count: int
+    created: int
+    adopted: int
+    updated: int
+    unchanged: int
+    unmanaged: int
 
 
 class ContentTypeOut(BaseModel):

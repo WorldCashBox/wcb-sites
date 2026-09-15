@@ -1,6 +1,6 @@
-# WCB Sites (Slice 01)
+# WCB Sites (through Slice 02B)
 
-Isolated foundation for the Sites CMS product. Proves fail-closed Office SSO, tenant isolation, JSON Schema validation, and immutable revision flow for `site_settings@1` only.
+Isolated foundation for the Sites CMS product. It provides fail-closed Office SSO, tenant isolation, an explicit projection of the Office platform-site registry, JSON Schema validation, and immutable revision flow for `site_settings@1`.
 
 This is **not** production-ready CMS. Publish, preview, media, and site receivers are out of scope.
 
@@ -40,7 +40,7 @@ API docs: http://localhost:8001/docs
 
 Primary browser flow uses Office httpOnly cookie `wcb_access` (same-site / forwarded via `/backend` proxy). The web app never reads the cookie in JavaScript and does not store access JWTs in `localStorage`.
 
-External blocker: Office issuer must eventually include `aud=sites` and `modules` containing `sites`. Until then, cookie tokens from current Office will be rejected by Sites API (fail-closed). Sites web is ready for the correct cookie.
+Office already supports the `sites` audience/module contract. A user must still be granted the `sites` module in Office and sign in again before their token can access this API.
 
 Optional **development-only** in-memory Bearer override:
 
@@ -85,10 +85,24 @@ alembic downgrade -1
 alembic upgrade head
 ```
 
-## API (Slice 01)
+## Office registry reconciliation
+
+Office is the source of truth for platform-site identity and metadata. An Office admin can explicitly refresh the local projection:
+
+```http
+POST /api/v1/registry/reconcile
+Authorization: Bearer <office-access-token>
+```
+
+The API forwards the current Office access token to `GET {OFFICE_URL}/api/v1/platform/sites`, validates the complete tenant snapshot, and then applies it atomically. It rejects stale versions, same-version data drift, tenant mismatch, duplicate identities, mapping conflicts, and snapshots that omit an already managed site. Local unmanaged rows are reported but not deleted. Newly discovered sites receive only a `SiteRef`; content manifests remain an explicit later operation.
+
+See [Slice 02B contract](docs/slice-02b-office-registry-reconciliation.md).
+
+## API
 
 - `GET /health/live`
 - `GET /health/ready`
+- `POST /api/v1/registry/reconcile` (admin only)
 - `GET /api/v1/sites`
 - `GET /api/v1/sites/worldcashbox/content-types`
 - `GET /api/v1/sites/worldcashbox/entries/site-settings`
@@ -108,3 +122,9 @@ Fail-closed verification of Office access JWT:
 - `modules` is a list containing `sites`
 
 Token source: `Authorization: Bearer` **or** cookie `wcb_access`. Missing JWT config makes readiness false and protected routes unavailable.
+
+## Registry configuration
+
+- `OFFICE_URL`: Office origin only; production requires a non-local HTTPS origin.
+- `OFFICE_REGISTRY_TIMEOUT_SECONDS`: upstream timeout, greater than 0 and at most 30 seconds (default `5`).
+- `OFFICE_REGISTRY_MAX_BYTES`: maximum accepted registry response, 1 KiB–10 MiB (default `1048576`).

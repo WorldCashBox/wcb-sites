@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db import get_db
+from app.integrations.office_registry import OfficeRegistryClient
 from app.security import (
     AuthError,
     Permission,
@@ -67,5 +68,21 @@ def require_edit(principal: Principal = Depends(current_principal)) -> Principal
     return principal
 
 
+def require_admin(principal: Principal = Depends(current_principal)) -> Principal:
+    if principal.role != "admin":
+        from fastapi import HTTPException
+
+        raise HTTPException(
+            status_code=403, detail={"code": "permission_forbidden"}
+        )
+    return principal
+
+
 def sites_service(db: Session = Depends(db_dep)) -> SitesService:
     return SitesService(db)
+
+
+def office_registry_client(
+    settings: Settings = Depends(settings_dep),
+) -> OfficeRegistryClient:
+    return OfficeRegistryClient(settings)

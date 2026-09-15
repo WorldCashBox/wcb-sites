@@ -1,9 +1,14 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy.orm import Session
 
+from app.config import Settings
 from app.deps import (
+    db_dep,
+    office_registry_client,
+    require_admin,
     require_edit,
     require_read,
     request_id_dep,
@@ -17,10 +22,14 @@ from app.schemas import (
     ErrorBody,
     ErrorDetails,
     ErrorResponse,
+    RegistryReconcileOut,
     RevisionOut,
     SiteOut,
 )
-from app.security import Principal
+from app.deps import settings_dep
+from app.integrations.office_registry import OfficeRegistryClient, OfficeRegistryError
+from app.security import Principal, extract_access_token
+from app.services.registry import RegistryReconcileError, RegistryReconciler
 from app.services.sites import ServiceError, SitesService
 
 router = APIRouter(prefix="/api/v1")
@@ -58,6 +67,45 @@ def list_sites(
     service: SitesService = Depends(sites_service),
 ):
     return service.list_sites(principal.org_id)
+
+
+@router.post("/registry/reconcile", response_model=RegistryReconcileOut)
+def reconcile_registry(
+    request: Request,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(db_dep),
+    client: OfficeRegistryClient = Depends(office_registry_client),
+    settings: Settings = Depends(settings_dep),
+    request_id: str = Depends(request_id_dep),
+) -> RegistryReconcileOut | JSONResponse:
+    access_token = extract_access_token(request, settings)
+    try:
+        remote_sites = client.fetch_sites(
+            access_token=access_token,
+            org_id=principal.org_id,
+            request_id=request_id,
+        )
+        result = RegistryReconciler(db).reconcile(
+            org_id=principal.org_id,
+            actor_sub=principal.sub,
+            request_id=request_id,
+            remote_sites=remote_sites,
+        )
+    except (OfficeRegistryError, RegistryReconcileError) as exc:
+        return _error_response(
+            status_code=exc.status_code,
+            code=exc.code,
+            message=exc.message,
+            request_id=request_id,
+        )
+    return RegistryReconcileOut(
+        remote_count=result.remote_count,
+        created=result.created,
+        adopted=result.adopted,
+        updated=result.updated,
+        unchanged=result.unchanged,
+        unmanaged=result.unmanaged,
+    )
 
 
 @router.get("/sites/{site_key}/content-types", response_model=list[ContentTypeOut])

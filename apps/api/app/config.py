@@ -1,6 +1,8 @@
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
@@ -22,6 +24,10 @@ class Settings(BaseSettings):
     office_jwt_audience: str = "sites"
     office_access_cookie: str = "wcb_access"
     office_url: str = "https://office.worldcashbox.ru"
+    office_registry_timeout_seconds: float = Field(default=5.0, gt=0, le=30)
+    office_registry_max_bytes: int = Field(
+        default=1_048_576, ge=1_024, le=10_485_760
+    )
 
     cors_origins: str = "http://localhost:3010"
     sites_web_origin: str = "http://localhost:3010"
@@ -40,6 +46,32 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "CORS_ORIGINS must not include '*' when credentials are enabled"
             )
+
+        office_url = urlsplit(self.office_url.strip())
+        try:
+            office_port = office_url.port
+        except ValueError as exc:
+            raise RuntimeError("OFFICE_URL contains an invalid port") from exc
+        if (
+            office_url.scheme not in {"http", "https"}
+            or not office_url.hostname
+            or office_url.username
+            or office_url.password
+            or office_url.path not in {"", "/"}
+            or office_url.query
+            or office_url.fragment
+        ):
+            raise RuntimeError(
+                "OFFICE_URL must be an absolute http(s) origin without credentials, "
+                "path, query or fragment"
+            )
+        if office_port is not None and not 1 <= office_port <= 65535:
+            raise RuntimeError("OFFICE_URL contains an invalid port")
+        if self.is_production and (
+            office_url.scheme != "https"
+            or office_url.hostname.lower() in {"localhost", "127.0.0.1", "::1"}
+        ):
+            raise RuntimeError("Production OFFICE_URL must be a non-local HTTPS origin")
 
     def auth_configured(self) -> bool:
         return bool(
