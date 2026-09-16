@@ -1,0 +1,139 @@
+name: wcb-sites
+
+x-api-environment: &api-environment
+  APP_ENV: production
+  DATABASE_URL: ${SITES_DATABASE_URL:?set SITES_DATABASE_URL}
+  DATABASE_CONNECT_TIMEOUT_SECONDS: ${DATABASE_CONNECT_TIMEOUT_SECONDS:-3}
+  OFFICE_JWT_SECRET: ${OFFICE_JWT_SECRET:?set OFFICE_JWT_SECRET}
+  OFFICE_JWT_ISSUER: ${OFFICE_JWT_ISSUER:-https://office.worldcashbox.ru}
+  OFFICE_JWT_AUDIENCE: sites
+  OFFICE_ACCESS_COOKIE: wcb_access
+  OFFICE_URL: ${OFFICE_URL:-https://office.worldcashbox.ru}
+  OFFICE_REGISTRY_TIMEOUT_SECONDS: ${OFFICE_REGISTRY_TIMEOUT_SECONDS:-5}
+  OFFICE_REGISTRY_MAX_BYTES: ${OFFICE_REGISTRY_MAX_BYTES:-1048576}
+  CORS_ORIGINS: ${SITES_WEB_ORIGIN:-https://sites.worldcashbox.ru}
+  SITES_WEB_ORIGIN: ${SITES_WEB_ORIGIN:-https://sites.worldcashbox.ru}
+
+services:
+  postgres:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-wcb_sites}
+      POSTGRES_USER: ${POSTGRES_USER:-sites}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - data
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    image: wcb-sites-api:${SITES_IMAGE_TAG:-local}
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    environment: *api-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+    networks:
+      - data
+
+  seed:
+    image: wcb-sites-api:${SITES_IMAGE_TAG:-local}
+    command: ["python", "-m", "app.seed"]
+    environment: *api-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+    networks:
+      - data
+
+  api:
+    image: wcb-sites-api:${SITES_IMAGE_TAG:-local}
+    restart: unless-stopped
+    environment: *api-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command:
+      - sh
+      - -ec
+      - >-
+        exec uvicorn app.main:app --host 0.0.0.0 --port 8000
+        --workers "$${SITES_API_WORKERS:-2}" --proxy-headers
+        --forwarded-allow-ips "127.0.0.1,172.16.0.0/12"
+    ports:
+      - "127.0.0.1:${SITES_API_PORT:-8050}:8000"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    stop_grace_period: 30s
+    networks:
+      - edge
+      - data
+
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_OFFICE_URL: ${OFFICE_JWT_ISSUER:-https://office.worldcashbox.ru}
+    image: wcb-sites-web:${SITES_IMAGE_TAG:-local}
+    restart: unless-stopped
+    environment:
+      SITES_API_ORIGIN: http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${SITES_WEB_PORT:-3051}:3051"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    stop_grace_period: 20s
+    networks:
+      - edge
+
+volumes:
+  postgres-data:
+
+networks:
+  edge:
+  data:
+    internal: true

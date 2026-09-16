@@ -1,0 +1,53 @@
+name: Deploy to Production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/wcb_sites
+          chmod 600 ~/.ssh/wcb_sites
+          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+
+      - name: Sync release
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/wcb_sites "$DEPLOY_USER@$DEPLOY_HOST" 'mkdir -p /opt/wcb-sites'
+          rsync -az --delete \
+            --exclude '.git/' \
+            --exclude '.env' \
+            --exclude '.env.*' \
+            --exclude 'secrets/' \
+            --exclude '*.local.json' \
+            --exclude '*.pem' \
+            -e 'ssh -i ~/.ssh/wcb_sites' \
+            ./ "$DEPLOY_USER@$DEPLOY_HOST:/opt/wcb-sites/"
+
+      - name: Deploy
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/wcb_sites "$DEPLOY_USER@$DEPLOY_HOST" \
+            "APP_DIR=/opt/wcb-sites SITES_ENV_FILE=/etc/wcb/sites.env GITHUB_SHA=$GITHUB_SHA bash /opt/wcb-sites/scripts/server-deploy.sh"

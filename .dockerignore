@@ -1,0 +1,17 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+apps/web/node_modules
+apps/web/.next
+tests
+docs
+secrets
+*.local.json
+*.pem
+_tmp_*

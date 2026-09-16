@@ -12,6 +12,7 @@ if (isProd && allowDevToken) {
 }
 
 const nextConfig = {
+  output: 'standalone',
   // Cookie/auth proxy is implemented by app/backend/[...path]/route.ts
   // so httpOnly wcb_access is forwarded explicitly to the API.
 }

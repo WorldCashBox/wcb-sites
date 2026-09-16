@@ -98,6 +98,8 @@ The API forwards the current Office access token to `GET {OFFICE_URL}/api/v1/pla
 
 See [Slice 02B contract](docs/slice-02b-office-registry-reconciliation.md).
 
+Production topology and rollout procedure are documented in [production runbook](docs/production-runbook.md).
+
 ## API
 
 - `GET /health/live`
