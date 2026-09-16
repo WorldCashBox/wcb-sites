@@ -14,6 +14,7 @@ import {
   setDevToken,
 } from '@/lib/api'
 import { Field, PageShell, StatusBanner } from '@/components/ui'
+import { HeroEditor } from '@/components/hero-editor'
 
 type UiState =
   | 'loading'
@@ -323,6 +324,7 @@ export default function HomePage() {
           </button>
         </form>
       )}
+      <HeroEditor />
     </PageShell>
   )
 }

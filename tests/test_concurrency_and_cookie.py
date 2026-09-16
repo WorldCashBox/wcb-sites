@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import threading
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from sqlalchemy import func, select
@@ -64,13 +65,17 @@ def test_concurrent_revisions_one_success_one_conflict(prepared_database, seeded
 
     verify = SessionFactory()
     try:
-        revisions = verify.scalar(select(func.count()).select_from(Revision))
+        revisions = verify.scalar(
+            select(func.count())
+            .select_from(Revision)
+            .where(Revision.entry_id == uuid.UUID(seeded_db["entry_id"]))
+        )
         audits = verify.scalar(
             select(func.count())
             .select_from(AuditEvent)
             .where(AuditEvent.result == "success")
         )
-        # seed revision #1 + exactly one new revision
+        # site_settings seed revision #1 + exactly one new revision
         assert revisions == 2
         assert audits == 1
     finally:

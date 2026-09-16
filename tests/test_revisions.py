@@ -192,9 +192,9 @@ def test_seed_is_idempotent(db_session):
     assert first["revision_id"] == second["revision_id"]
 
     assert db_session.scalar(select(func.count()).select_from(SiteRef)) == 1
-    assert db_session.scalar(select(func.count()).select_from(ContentType)) == 1
-    assert db_session.scalar(select(func.count()).select_from(Entry)) == 1
-    assert db_session.scalar(select(func.count()).select_from(Revision)) == 1
+    assert db_session.scalar(select(func.count()).select_from(ContentType)) == 2
+    assert db_session.scalar(select(func.count()).select_from(Entry)) == 2
+    assert db_session.scalar(select(func.count()).select_from(Revision)) == 2
 
 
 def test_content_types_and_audit_endpoints(client):
@@ -205,8 +205,10 @@ def test_content_types_and_audit_endpoints(client):
         "/api/v1/sites/worldcashbox/content-types", headers=headers
     )
     assert types.status_code == 200
-    assert types.json()[0]["key"] == "site_settings"
-    assert types.json()[0]["schema_version"] == 1
+    assert {(item["key"], item["schema_version"]) for item in types.json()} == {
+        ("page.home", 1),
+        ("site_settings", 1),
+    }
 
     entry = _current_entry(client)
     payload = copy.deepcopy(VALID_PAYLOAD)

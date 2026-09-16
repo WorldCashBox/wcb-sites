@@ -109,6 +109,8 @@ Production topology and rollout procedure are documented in [production runbook]
 - `GET /api/v1/sites/worldcashbox/content-types`
 - `GET /api/v1/sites/worldcashbox/entries/site-settings`
 - `POST /api/v1/sites/worldcashbox/entries/site-settings/revisions`
+- `GET /api/v1/sites/worldcashbox/entries/home`
+- `POST /api/v1/sites/worldcashbox/entries/home/revisions`
 - `GET /api/v1/sites/worldcashbox/audit`
 
 ## Auth

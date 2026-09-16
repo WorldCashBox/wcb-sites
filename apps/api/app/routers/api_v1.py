@@ -157,6 +157,25 @@ def get_site_settings(
     )
 
 
+@router.get("/sites/{site_key}/entries/home", response_model=EntryOut)
+def get_page_home(
+    site_key: str,
+    principal: Principal = Depends(require_read),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        site, content_type, entry, head = service.get_page_home_entry(
+            principal.org_id, site_key
+        )
+    except ServiceError as exc:
+        return _error_response(status_code=exc.status_code, code=exc.code,
+            message=exc.message, request_id=request_id, details=exc.details)
+    return EntryOut(id=entry.id, site_key=site.site_key, content_type=content_type.key,
+        schema_version=content_type.schema_version, entry_key=entry.entry_key,
+        current_revision=RevisionOut.model_validate(head) if head else None)
+
+
 @router.post(
     "/sites/{site_key}/entries/site-settings/revisions",
     response_model=RevisionOut,
@@ -185,6 +204,25 @@ def create_site_settings_revision(
             request_id=request_id,
             details=exc.details,
         )
+    return RevisionOut.model_validate(revision)
+
+
+@router.post("/sites/{site_key}/entries/home/revisions", response_model=RevisionOut)
+def create_page_home_revision(
+    site_key: str, body: CreateRevisionRequest,
+    principal: Principal = Depends(require_edit),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        _, _, _, revision = service.create_page_home_revision(
+            org_id=principal.org_id, site_key=site_key, actor_sub=principal.sub,
+            base_revision_id=body.base_revision_id, payload=body.payload,
+            request_id=request_id,
+        )
+    except ServiceError as exc:
+        return _error_response(status_code=exc.status_code, code=exc.code,
+            message=exc.message, request_id=request_id, details=exc.details)
     return RevisionOut.model_validate(revision)
 
 

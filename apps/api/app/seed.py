@@ -14,7 +14,7 @@ from app.checksum import payload_checksum, schema_contract_checksum
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import ContentType, Entry, Revision, SiteRef
-from app.security import load_site_settings_schema
+from app.security import load_page_home_schema, load_site_settings_schema
 
 SEED_ORG_ID = "wcb"
 SEED_SITE_KEY = "worldcashbox"
@@ -64,6 +64,50 @@ UI_SCHEMA = {
     },
 }
 
+PAGE_HOME_UI_SCHEMA = {
+    "route": "/",
+    "renderer_contract": "worldcashbox@1",
+    "order": [
+        "hero.eyebrow", "hero.title_line_1", "hero.title_line_2", "hero.lead",
+        "hero.supporting_line", "hero.primary_cta_label", "hero.secondary_cta_label",
+        "hero.benefits.equipment_selection.text",
+        "hero.benefits.one_stop_solution.text",
+        "hero.benefits.turnkey_integration.text",
+    ],
+    "widgets": {
+        "hero.eyebrow": "text", "hero.title_line_1": "text",
+        "hero.title_line_2": "text", "hero.lead": "textarea",
+        "hero.supporting_line": "textarea", "hero.primary_cta_label": "text",
+        "hero.secondary_cta_label": "text",
+        "hero.benefits.equipment_selection.text": "text",
+        "hero.benefits.one_stop_solution.text": "text",
+        "hero.benefits.turnkey_integration.text": "text",
+    },
+    "read_only": {
+        "hero.primary_cta_action": "openAssistant(true)",
+        "hero.secondary_cta_target": "/catalog",
+        "hero.media": "fixed-in-renderer",
+        "hero.benefits_order": "locked",
+    },
+}
+
+PAGE_HOME_DEFAULT_PAYLOAD = {
+    "hero": {
+        "eyebrow": "Инновационные решения для бизнеса",
+        "title_line_1": "Кассовое оборудование",
+        "title_line_2": "и POS-системы",
+        "lead": "Продажа и настройка во Владивостоке — от подбора до интеграции под ключ",
+        "supporting_line": "Индивидуальный подход • Полная интеграция • Техническая поддержка",
+        "primary_cta_label": "Получить консультацию",
+        "secondary_cta_label": "Смотреть каталог",
+        "benefits": [
+            {"key": "equipment_selection", "text": "Индивидуальный подбор оборудования"},
+            {"key": "one_stop_solution", "text": "Решаем все в режиме одного окна"},
+            {"key": "turnkey_integration", "text": "Настройка и интеграция под ключ"},
+        ],
+    }
+}
+
 
 class SchemaVersionConflictError(RuntimeError):
     """Raised when an existing schema version no longer matches the manifest."""
@@ -93,80 +137,16 @@ def seed(session=None) -> dict[str, str]:
             db.add(site)
             db.flush()
 
-        schema = load_site_settings_schema()
-        expected_checksum = schema_contract_checksum(schema, UI_SCHEMA)
-        content_type = db.scalars(
-            select(ContentType).where(
-                ContentType.org_id == SEED_ORG_ID,
-                ContentType.site_id == site.id,
-                ContentType.key == "site_settings",
-                ContentType.schema_version == 1,
-            )
-        ).first()
-        if content_type is None:
-            content_type = ContentType(
-                id=uuid.uuid4(),
-                org_id=SEED_ORG_ID,
-                site_id=site.id,
-                key="site_settings",
-                schema_version=1,
-                json_schema=schema,
-                ui_schema=UI_SCHEMA,
-                active=True,
-            )
-            db.add(content_type)
-            db.flush()
-        else:
-            stored_checksum = schema_contract_checksum(
-                content_type.json_schema, content_type.ui_schema
-            )
-            if stored_checksum != expected_checksum:
-                raise SchemaVersionConflictError(
-                    "Registered site_settings@1 schema/ui_schema differs from manifest. "
-                    "Do not overwrite an existing schema_version; introduce schema_version=2 "
-                    f"via migration. stored={stored_checksum} expected={expected_checksum}"
-                )
-
-        entry = db.scalars(
-            select(Entry).where(
-                Entry.org_id == SEED_ORG_ID,
-                Entry.site_id == site.id,
-                Entry.content_type_id == content_type.id,
-                Entry.entry_key == SEED_ENTRY_KEY,
-                Entry.archived_at.is_(None),
-            )
-        ).first()
-        if entry is None:
-            entry = Entry(
-                id=uuid.uuid4(),
-                org_id=SEED_ORG_ID,
-                site_id=site.id,
-                content_type_id=content_type.id,
-                entry_key=SEED_ENTRY_KEY,
-            )
-            db.add(entry)
-            db.flush()
-
-        head = db.scalars(
-            select(Revision)
-            .where(Revision.org_id == SEED_ORG_ID, Revision.entry_id == entry.id)
-            .order_by(Revision.number.desc())
-            .limit(1)
-        ).first()
-        if head is None:
-            checksum = payload_checksum(DEFAULT_PAYLOAD)
-            head = Revision(
-                id=uuid.uuid4(),
-                org_id=SEED_ORG_ID,
-                entry_id=entry.id,
-                number=1,
-                payload=DEFAULT_PAYLOAD,
-                payload_checksum=checksum,
-                base_revision_id=None,
-                created_by=SEED_ACTOR,
-            )
-            db.add(head)
-            db.flush()
+        content_type, entry, head, expected_checksum = _seed_content(
+            db, site, key="site_settings", schema_version=1, entry_key=SEED_ENTRY_KEY,
+            schema=load_site_settings_schema(), ui_schema=UI_SCHEMA,
+            default_payload=DEFAULT_PAYLOAD,
+        )
+        _, home_entry, home_head, home_checksum = _seed_content(
+            db, site, key="page.home", schema_version=1, entry_key="route:/",
+            schema=load_page_home_schema(), ui_schema=PAGE_HOME_UI_SCHEMA,
+            default_payload=PAGE_HOME_DEFAULT_PAYLOAD,
+        )
 
         if own_session:
             db.commit()
@@ -179,10 +159,55 @@ def seed(session=None) -> dict[str, str]:
             "revision_id": str(head.id),
             "revision_number": str(head.number),
             "schema_checksum": expected_checksum,
+            "page_home_entry_id": str(home_entry.id),
+            "page_home_revision_id": str(home_head.id),
+            "page_home_schema_checksum": home_checksum,
         }
     finally:
         if own_session:
             db.close()
+
+
+def _seed_content(db, site, *, key, schema_version, entry_key, schema, ui_schema, default_payload):
+    expected_checksum = schema_contract_checksum(schema, ui_schema)
+    content_type = db.scalars(select(ContentType).where(
+        ContentType.org_id == SEED_ORG_ID, ContentType.site_id == site.id,
+        ContentType.key == key, ContentType.schema_version == schema_version,
+    )).first()
+    if content_type is None:
+        content_type = ContentType(id=uuid.uuid4(), org_id=SEED_ORG_ID, site_id=site.id,
+            key=key, schema_version=schema_version, json_schema=schema, ui_schema=ui_schema,
+            active=True)
+        db.add(content_type)
+        db.flush()
+    else:
+        stored_checksum = schema_contract_checksum(content_type.json_schema, content_type.ui_schema)
+        if stored_checksum != expected_checksum:
+            raise SchemaVersionConflictError(
+                f"Registered {key}@{schema_version} schema/ui_schema differs from manifest. "
+                "Do not overwrite an existing schema_version; introduce schema_version=2 "
+                f"via migration. stored={stored_checksum} expected={expected_checksum}"
+            )
+    entry = db.scalars(select(Entry).where(
+        Entry.org_id == SEED_ORG_ID, Entry.site_id == site.id,
+        Entry.content_type_id == content_type.id, Entry.entry_key == entry_key,
+        Entry.archived_at.is_(None),
+    )).first()
+    if entry is None:
+        entry = Entry(id=uuid.uuid4(), org_id=SEED_ORG_ID, site_id=site.id,
+            content_type_id=content_type.id, entry_key=entry_key)
+        db.add(entry)
+        db.flush()
+    head = db.scalars(select(Revision).where(
+        Revision.org_id == SEED_ORG_ID, Revision.entry_id == entry.id
+    ).order_by(Revision.number.desc()).limit(1)).first()
+    if head is None:
+        head = Revision(id=uuid.uuid4(), org_id=SEED_ORG_ID, entry_id=entry.id,
+            number=1, payload=default_payload, payload_checksum=payload_checksum(default_payload),
+            base_revision_id=None, created_by=SEED_ACTOR)
+        db.add(head)
+        db.flush()
+    return content_type, entry, head, expected_checksum
 
 
 def main() -> None:

@@ -21,6 +21,10 @@ SITE_SETTINGS_SLUG = "site-settings"
 SITE_SETTINGS_CONTENT_TYPE = "site_settings"
 SITE_SETTINGS_ENTRY_KEY = "site:global"
 SITE_SETTINGS_SCHEMA_VERSION = 1
+PAGE_HOME_SLUG = "home"
+PAGE_HOME_CONTENT_TYPE = "page.home"
+PAGE_HOME_ENTRY_KEY = "route:/"
+PAGE_HOME_SCHEMA_VERSION = 1
 
 
 class ServiceError(Exception):
@@ -56,9 +60,19 @@ class SitesService:
         return self.content_types.list_for_site(org_id, site.id)
 
     def get_site_settings_entry(self, org_id: str, site_key: str):
-        site, content_type, entry = self._resolve_site_settings(org_id, site_key)
+        site, content_type, entry = self._resolve_entry(
+            org_id, site_key, SITE_SETTINGS_CONTENT_TYPE, SITE_SETTINGS_SCHEMA_VERSION,
+            SITE_SETTINGS_ENTRY_KEY, "site_settings"
+        )
         head = self.revisions.get_head(org_id, entry.id)
         return site, content_type, entry, head
+
+    def get_page_home_entry(self, org_id: str, site_key: str):
+        site, content_type, entry = self._resolve_entry(
+            org_id, site_key, PAGE_HOME_CONTENT_TYPE, PAGE_HOME_SCHEMA_VERSION,
+            PAGE_HOME_ENTRY_KEY, "page.home"
+        )
+        return site, content_type, entry, self.revisions.get_head(org_id, entry.id)
 
     def create_site_settings_revision(
         self,
@@ -70,7 +84,33 @@ class SitesService:
         payload: dict[str, Any],
         request_id: str,
     ):
-        site, content_type, entry = self._resolve_site_settings(org_id, site_key)
+        return self._create_revision(
+            org_id=org_id, site_key=site_key, actor_sub=actor_sub,
+            base_revision_id=base_revision_id, payload=payload, request_id=request_id,
+            content_type_key=SITE_SETTINGS_CONTENT_TYPE,
+            schema_version=SITE_SETTINGS_SCHEMA_VERSION,
+            entry_key=SITE_SETTINGS_ENTRY_KEY, label="site_settings",
+        )
+
+    def create_page_home_revision(
+        self, *, org_id: str, site_key: str, actor_sub: str,
+        base_revision_id: uuid.UUID, payload: dict[str, Any], request_id: str,
+    ):
+        return self._create_revision(
+            org_id=org_id, site_key=site_key, actor_sub=actor_sub,
+            base_revision_id=base_revision_id, payload=payload, request_id=request_id,
+            content_type_key=PAGE_HOME_CONTENT_TYPE, schema_version=PAGE_HOME_SCHEMA_VERSION,
+            entry_key=PAGE_HOME_ENTRY_KEY, label="page.home",
+        )
+
+    def _create_revision(
+        self, *, org_id: str, site_key: str, actor_sub: str,
+        base_revision_id: uuid.UUID, payload: dict[str, Any], request_id: str,
+        content_type_key: str, schema_version: int, entry_key: str, label: str,
+    ):
+        site, content_type, entry = self._resolve_entry(
+            org_id, site_key, content_type_key, schema_version, entry_key, label
+        )
         errors = validate_payload(content_type.json_schema, payload)
         if errors:
             raise ServiceError(
@@ -83,7 +123,7 @@ class SitesService:
         # Serialize writers on the entry row; uniqueness remains the final guard.
         locked_entry = self.entries.lock_by_id(org_id, entry.id)
         if locked_entry is None:
-            raise ServiceError(404, "entry_not_found", "site_settings entry not found")
+            raise ServiceError(404, "entry_not_found", f"{label} entry not found")
 
         head = self.revisions.get_head(org_id, locked_entry.id)
         if head is None:
@@ -171,24 +211,27 @@ class SitesService:
             raise ServiceError(404, "site_not_found", f"Site '{site_key}' not found")
         return site
 
-    def _resolve_site_settings(self, org_id: str, site_key: str):
+    def _resolve_entry(
+        self, org_id: str, site_key: str, content_type_key: str,
+        schema_version: int, entry_key: str, label: str,
+    ):
         site = self._require_site(org_id, site_key)
         content_type = self.content_types.get(
-            org_id, site.id, SITE_SETTINGS_CONTENT_TYPE, SITE_SETTINGS_SCHEMA_VERSION
+            org_id, site.id, content_type_key, schema_version
         )
         if content_type is None:
             raise ServiceError(
                 404,
                 "content_type_not_found",
-                "site_settings@1 is not configured for this site",
+                f"{label}@{schema_version} is not configured for this site",
             )
         entry = self.entries.get_by_key(
-            org_id, site.id, content_type.id, SITE_SETTINGS_ENTRY_KEY
+            org_id, site.id, content_type.id, entry_key
         )
         if entry is None:
             raise ServiceError(
                 404,
                 "entry_not_found",
-                "site_settings entry not found",
+                f"{label} entry not found",
             )
         return site, content_type, entry

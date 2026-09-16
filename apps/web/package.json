@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start -p 3010",
     "lint": "next lint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:hero-merge": "node --experimental-strip-types scripts/test-hero-merge.ts"
   },
   "dependencies": {
     "next": "15.5.24",
