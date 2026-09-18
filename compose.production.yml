@@ -13,6 +13,9 @@ x-api-environment: &api-environment
   OFFICE_REGISTRY_MAX_BYTES: ${OFFICE_REGISTRY_MAX_BYTES:-1048576}
   CORS_ORIGINS: ${SITES_WEB_ORIGIN:-https://sites.worldcashbox.ru}
   SITES_WEB_ORIGIN: ${SITES_WEB_ORIGIN:-https://sites.worldcashbox.ru}
+  PREVIEW_SITE_ORIGIN: ${PREVIEW_SITE_ORIGIN:-https://worldcashbox.ru}
+  PREVIEW_DELIVERY_SECRET: ${PREVIEW_DELIVERY_SECRET:-}
+  PREVIEW_DELIVERY_TIMEOUT_SECONDS: ${PREVIEW_DELIVERY_TIMEOUT_SECONDS:-5}
 
 services:
   postgres:

@@ -63,15 +63,19 @@ responsive order, animation, styles and button actions stay in code.
    creation endpoint is exposed by this slice.
 3. `POST /api/v1/sites/worldcashbox/previews` accepts an exact revision ID,
    not mutable form state. It creates an immutable preview snapshot containing
-   the baseline for all non-edited slots and the selected hero revision, with
-   renderer contract and SHA-256 checksums. A later draft does not change an
-   existing preview.
+   the selected hero revision, renderer-build baseline reference and SHA-256
+   checksums. A later draft does not change an existing preview. For this
+   hero-only slice, non-editorial slots are explicitly `site-local-live`:
+   they use the site's current local data, not a frozen whole-page snapshot.
+   Full-page immutability requires the later release/data snapshot slice.
 4. Preview delivery to the target site uses a machine credential bound to
    `(org_id, site_key, environment=preview)`. The receiver verifies audience,
    schema/manifest version, checksums and size limits before atomic staging.
    Idempotent replay of one preview ID returns the same acknowledgement.
 5. The editor receives a short-lived, signed, audience-bound preview URL.
-   The site accepts it only for the immutable preview ID, does not place it
+   The token is in the URL fragment and exchanged for a short-lived HttpOnly
+   cookie before rendering; preview analytics are suppressed. The site accepts
+   it only for the immutable preview ID, does not place it
    into a production cache, and renders a visible `Предпросмотр` banner plus
    `noindex, nofollow` and `Cache-Control: private, no-store`. Invalid,
    expired or cross-site tokens fail closed. The token is not stored in

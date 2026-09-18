@@ -82,6 +82,19 @@ class CreateRevisionRequest(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
+class CreatePreviewRequest(BaseModel):
+    revision_id: uuid.UUID
+
+
+class PreviewOut(BaseModel):
+    id: uuid.UUID
+    revision_id: uuid.UUID
+    expires_at: datetime
+    delivery_status: str
+    preview_url: str | None = None
+    error_code: str | None = None
+
+
 class AuditEventOut(BaseModel):
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 

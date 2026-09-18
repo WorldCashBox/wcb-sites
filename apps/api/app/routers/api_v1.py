@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import uuid
+
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
@@ -8,6 +10,7 @@ from app.config import Settings
 from app.deps import (
     db_dep,
     office_registry_client,
+    preview_delivery_client,
     require_admin,
     require_edit,
     require_read,
@@ -18,16 +21,20 @@ from app.schemas import (
     AuditEventOut,
     ContentTypeOut,
     CreateRevisionRequest,
+    CreatePreviewRequest,
     EntryOut,
     ErrorBody,
     ErrorDetails,
     ErrorResponse,
     RegistryReconcileOut,
     RevisionOut,
+    PreviewOut,
     SiteOut,
 )
 from app.deps import settings_dep
 from app.integrations.office_registry import OfficeRegistryClient, OfficeRegistryError
+from app.integrations.preview_delivery import PreviewDeliveryClient, PreviewDeliveryError
+from app.integrations.preview_url import signed_preview_url
 from app.security import Principal, extract_access_token
 from app.services.registry import RegistryReconcileError, RegistryReconciler
 from app.services.sites import ServiceError, SitesService
@@ -224,6 +231,75 @@ def create_page_home_revision(
         return _error_response(status_code=exc.status_code, code=exc.code,
             message=exc.message, request_id=request_id, details=exc.details)
     return RevisionOut.model_validate(revision)
+
+
+def _deliver_preview(preview, client: PreviewDeliveryClient, settings: Settings) -> JSONResponse:
+    try:
+        client.deliver(preview.snapshot)
+        result = PreviewOut(
+            id=preview.id, revision_id=preview.revision_id,
+            expires_at=preview.expires_at, delivery_status="delivered",
+            preview_url=signed_preview_url(
+                preview=preview, origin=settings.preview_site_origin,
+                delivery_secret=settings.preview_delivery_secret,
+            ),
+        )
+        status = 200
+    except PreviewDeliveryError as exc:
+        result = PreviewOut(
+            id=preview.id, revision_id=preview.revision_id,
+            expires_at=preview.expires_at,
+            delivery_status="unknown" if exc.code == "preview_delivery_unknown" else "failed",
+            error_code=exc.code,
+        )
+        status = 202
+    return JSONResponse(status_code=status, content=result.model_dump(mode="json"),
+                        headers={"Cache-Control": "private, no-store"})
+
+
+@router.post("/sites/{site_key}/previews", response_model=PreviewOut)
+def create_page_home_preview(
+    site_key: str, body: CreatePreviewRequest,
+    principal: Principal = Depends(require_edit),
+    service: SitesService = Depends(sites_service),
+    client: PreviewDeliveryClient = Depends(preview_delivery_client),
+    settings: Settings = Depends(settings_dep),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        service.get_page_home_entry(principal.org_id, site_key)
+        renderer_build = client.renderer_build()
+        preview = service.create_page_home_preview(
+            org_id=principal.org_id, site_key=site_key, actor_sub=principal.sub,
+            revision_id=body.revision_id, renderer_build=renderer_build,
+            request_id=request_id,
+        )
+    except ServiceError as exc:
+        return _error_response(status_code=exc.status_code, code=exc.code,
+                               message=exc.message, request_id=request_id, details=exc.details)
+    except PreviewDeliveryError as exc:
+        return _error_response(status_code=503, code=exc.code,
+                               message=exc.message, request_id=request_id)
+    return _deliver_preview(preview, client, settings)
+
+
+@router.post("/sites/{site_key}/previews/{preview_id}/deliver", response_model=PreviewOut)
+def retry_page_home_preview(
+    site_key: str, preview_id: uuid.UUID,
+    principal: Principal = Depends(require_edit),
+    service: SitesService = Depends(sites_service),
+    client: PreviewDeliveryClient = Depends(preview_delivery_client),
+    settings: Settings = Depends(settings_dep),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        preview = service.get_page_home_preview(
+            org_id=principal.org_id, site_key=site_key, preview_id=preview_id,
+        )
+    except ServiceError as exc:
+        return _error_response(status_code=exc.status_code, code=exc.code,
+                               message=exc.message, request_id=request_id, details=exc.details)
+    return _deliver_preview(preview, client, settings)
 
 
 @router.get("/sites/{site_key}/audit", response_model=list[AuditEventOut])

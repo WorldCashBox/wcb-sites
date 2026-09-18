@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import uuid
+import re
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -15,6 +18,7 @@ from app.repositories import (
     SiteRepository,
 )
 from app.security import validate_payload
+from app.models import PreviewSnapshot
 
 
 SITE_SETTINGS_SLUG = "site-settings"
@@ -102,6 +106,90 @@ class SitesService:
             content_type_key=PAGE_HOME_CONTENT_TYPE, schema_version=PAGE_HOME_SCHEMA_VERSION,
             entry_key=PAGE_HOME_ENTRY_KEY, label="page.home",
         )
+
+    def create_page_home_preview(
+        self, *, org_id: str, site_key: str, actor_sub: str,
+        revision_id: uuid.UUID, renderer_build: str, request_id: str,
+    ) -> PreviewSnapshot:
+        if org_id != "wcb" or site_key != "worldcashbox":
+            raise ServiceError(404, "site_not_found", "Preview target not configured")
+        if not re.fullmatch(r"[0-9a-fA-F]{40}", renderer_build):
+            raise ServiceError(503, "preview_unavailable", "Site renderer is not configured")
+        site, content_type, entry = self._resolve_entry(
+            org_id, site_key, PAGE_HOME_CONTENT_TYPE, PAGE_HOME_SCHEMA_VERSION,
+            PAGE_HOME_ENTRY_KEY, "page.home",
+        )
+        revision = self.revisions.get_by_id(org_id, revision_id)
+        if revision is None or revision.entry_id != entry.id:
+            raise ServiceError(404, "revision_not_found", "Revision not found")
+        if payload_checksum(revision.payload) != revision.payload_checksum:
+            raise ServiceError(409, "revision_checksum_mismatch", "Revision integrity check failed")
+        if validate_payload(content_type.json_schema, revision.payload):
+            raise ServiceError(409, "revision_schema_mismatch", "Revision no longer matches schema")
+
+        now = datetime.now(timezone.utc)
+        preview_id = uuid.uuid4()
+        expires_at = now + timedelta(minutes=10)
+        baseline = {
+            "renderer_build": renderer_build.lower(),
+            "non_editorial_slots": "site-local-live",
+        }
+        snapshot = {
+            "preview_id": str(preview_id),
+            "org_id": org_id,
+            "site_key": site_key,
+            "environment": "preview",
+            "renderer_contract": "worldcashbox@1",
+            "route": "/",
+            "revision_id": str(revision.id),
+            "baseline": baseline,
+            "baseline_checksum": payload_checksum(baseline),
+            "payload": revision.payload,
+            "payload_checksum": revision.payload_checksum,
+            "expires_at": expires_at.isoformat().replace("+00:00", "Z"),
+        }
+        snapshot["snapshot_checksum"] = payload_checksum(snapshot)
+        preview = PreviewSnapshot(
+            id=preview_id, org_id=org_id, site_id=site.id, entry_id=entry.id,
+            revision_id=revision.id, snapshot=snapshot,
+            snapshot_checksum=payload_checksum(snapshot), created_by=actor_sub,
+            expires_at=expires_at,
+        )
+        self.db.add(preview)
+        self.audit.create(
+            org_id=org_id, site_id=site.id, actor_sub=actor_sub,
+            action="preview.create", entity_type="preview_snapshot",
+            entity_id=str(preview_id), result="success", request_id=request_id,
+            metadata={"revision_id": str(revision.id), "snapshot_checksum": preview.snapshot_checksum},
+        )
+        try:
+            self.db.commit()
+            self.db.refresh(preview)
+        except Exception:
+            self.db.rollback()
+            raise
+        return preview
+
+    def get_page_home_preview(
+        self, *, org_id: str, site_key: str, preview_id: uuid.UUID,
+    ) -> PreviewSnapshot:
+        site, _, entry = self._resolve_entry(
+            org_id, site_key, PAGE_HOME_CONTENT_TYPE, PAGE_HOME_SCHEMA_VERSION,
+            PAGE_HOME_ENTRY_KEY, "page.home",
+        )
+        preview = self.db.scalar(select(PreviewSnapshot).where(
+            PreviewSnapshot.id == preview_id,
+            PreviewSnapshot.org_id == org_id,
+            PreviewSnapshot.site_id == site.id,
+            PreviewSnapshot.entry_id == entry.id,
+        ))
+        if preview is None:
+            raise ServiceError(404, "preview_not_found", "Preview not found")
+        if preview.expires_at <= datetime.now(timezone.utc):
+            raise ServiceError(410, "preview_expired", "Preview has expired")
+        if payload_checksum(preview.snapshot) != preview.snapshot_checksum:
+            raise ServiceError(409, "preview_checksum_mismatch", "Preview integrity check failed")
+        return preview
 
     def _create_revision(
         self, *, org_id: str, site_key: str, actor_sub: str,

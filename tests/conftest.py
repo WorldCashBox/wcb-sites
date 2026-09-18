@@ -80,7 +80,7 @@ def _truncate_tenant_tables(session) -> None:
     )
     session.execute(
         text(
-            "TRUNCATE audit_events, revisions, entries, content_types, site_refs "
+            "TRUNCATE preview_snapshots, audit_events, revisions, entries, content_types, site_refs "
             "RESTART IDENTITY CASCADE"
         )
     )

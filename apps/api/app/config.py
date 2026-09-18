@@ -31,6 +31,9 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:3010"
     sites_web_origin: str = "http://localhost:3010"
+    preview_site_origin: str = "https://worldcashbox.ru"
+    preview_delivery_secret: str = ""
+    preview_delivery_timeout_seconds: float = Field(default=5.0, gt=0, le=15)
 
     @property
     def is_production(self) -> bool:
@@ -72,6 +75,17 @@ class Settings(BaseSettings):
             or office_url.hostname.lower() in {"localhost", "127.0.0.1", "::1"}
         ):
             raise RuntimeError("Production OFFICE_URL must be a non-local HTTPS origin")
+
+        preview_url = urlsplit(self.preview_site_origin.strip())
+        if (preview_url.scheme not in {"http", "https"} or not preview_url.hostname
+                or preview_url.path not in {"", "/"} or preview_url.query
+                or preview_url.fragment or preview_url.username or preview_url.password):
+            raise RuntimeError("PREVIEW_SITE_ORIGIN must be an absolute origin")
+        if self.is_production and (
+            preview_url.scheme != "https" or
+            preview_url.hostname.lower() != "worldcashbox.ru"
+        ):
+            raise RuntimeError("Production PREVIEW_SITE_ORIGIN must be https://worldcashbox.ru")
 
     def auth_configured(self) -> bool:
         return bool(
