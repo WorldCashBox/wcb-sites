@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.integrations.office_registry import OfficeRegistryClient
+from app.integrations.preview_delivery import PreviewDeliveryClient
 from app.security import (
     AuthError,
     Permission,
@@ -86,3 +87,9 @@ def office_registry_client(
     settings: Settings = Depends(settings_dep),
 ) -> OfficeRegistryClient:
     return OfficeRegistryClient(settings)
+
+
+def preview_delivery_client(
+    settings: Settings = Depends(settings_dep),
+) -> PreviewDeliveryClient:
+    return PreviewDeliveryClient(settings)

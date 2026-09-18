@@ -15,6 +15,14 @@ import {
 type Revision = { id: string; number: number; payload: HeroPayload }
 type Entry = { current_revision: Revision | null }
 type State = 'loading' | 'ready' | 'saving' | 'saved' | 'error' | 'conflict'
+type Preview = {
+  id: string
+  revision_id: string
+  expires_at: string
+  delivery_status: 'delivered' | 'failed' | 'unknown'
+  preview_url: string | null
+  error_code: string | null
+}
 
 export function HeroEditor() {
   const [entry, setEntry] = useState<Entry | null>(null)
@@ -23,10 +31,14 @@ export function HeroEditor() {
   const [message, setMessage] = useState('')
   const [serverRevision, setServerRevision] = useState<Revision | null>(null)
   const [mergeChoices, setMergeChoices] = useState<MergeChoices>({})
+  const [preview, setPreview] = useState<Preview | null>(null)
+  const [previewBusy, setPreviewBusy] = useState(false)
+  const [previewMessage, setPreviewMessage] = useState('')
 
   async function load() {
     setState('loading')
     setMessage('')
+    setPreview(null)
     try {
       const loaded = await apiFetch<Entry>('/api/v1/sites/worldcashbox/entries/home')
       if (!loaded.current_revision) throw new Error('У page.home нет текущей revision.')
@@ -81,6 +93,8 @@ export function HeroEditor() {
   }
 
   function setText(path: string, value: string) {
+    setPreview(null)
+    setPreviewMessage('')
     setForm((current) => {
       if (!current) return current
       const next = structuredClone(current)
@@ -106,6 +120,7 @@ export function HeroEditor() {
     if (state === 'conflict' || state === 'saving' || !entry?.current_revision || !form) return
     setState('saving')
     setMessage('')
+    setPreview(null)
     try {
       const revision = await apiFetch<Revision>('/api/v1/sites/worldcashbox/entries/home/revisions', {
         method: 'POST',
@@ -125,6 +140,31 @@ export function HeroEditor() {
       }
       setState('error')
       setMessage(err.body?.error?.message || err.message || 'Ошибка сохранения hero')
+    }
+  }
+
+  async function openPreview(retryId?: string) {
+    if (!entry?.current_revision || !form || previewBusy) return
+    if (JSON.stringify(form) !== JSON.stringify(entry.current_revision.payload)) return
+    setPreviewBusy(true)
+    setPreviewMessage('Готовим предпросмотр на сайте…')
+    try {
+      const path = retryId
+        ? `/api/v1/sites/worldcashbox/previews/${retryId}/deliver`
+        : '/api/v1/sites/worldcashbox/previews'
+      const result = await apiFetch<Preview>(path, {
+        method: 'POST',
+        ...(!retryId ? { body: JSON.stringify({ revision_id: entry.current_revision.id }) } : {}),
+      })
+      setPreview(result)
+      setPreviewMessage(result.delivery_status === 'delivered'
+        ? 'Снимок доставлен. Откройте ссылку ниже; она действует 10 минут.'
+        : 'Сайт не подтвердил предпросмотр. Публичная страница не изменилась; можно повторить доставку этого же снимка.')
+    } catch (error) {
+      const err = error as Error & { body?: ApiError }
+      setPreviewMessage(err.body?.error?.message || err.message || 'Не удалось подготовить предпросмотр.')
+    } finally {
+      setPreviewBusy(false)
     }
   }
 
@@ -183,6 +223,42 @@ export function HeroEditor() {
             {state === 'conflict' ? 'Сначала разрешите конфликт' : 'Сохранить новую revision hero'}
           </button>
         </form>
+      )}
+      {entry?.current_revision && form && (
+        <div style={{ marginTop: 16 }}>
+          <button type="button" style={buttonStyle}
+            disabled={previewBusy || state === 'saving' || state === 'conflict' ||
+              JSON.stringify(form) !== JSON.stringify(entry.current_revision.payload)}
+            onClick={() => void openPreview()}>
+            {previewBusy ? 'Готовим предпросмотр…' : `Предпросмотр revision #${entry.current_revision.number}`}
+          </button>
+          {JSON.stringify(form) !== JSON.stringify(entry.current_revision.payload) && (
+            <p style={{ color: '#445466' }}>Сначала сохраните изменения текста.</p>
+          )}
+          {previewMessage && (
+            <StatusBanner tone={preview?.delivery_status === 'delivered' ? 'success' : 'warning'}>
+              {previewMessage}
+              {preview?.delivery_status === 'delivered' && preview.preview_url && (
+                <p style={{ margin: '8px 0 0' }}>
+                  <a href={preview.preview_url} target="_blank" rel="noopener noreferrer"
+                    referrerPolicy="no-referrer">Открыть предпросмотр</a>
+                  {' '}· revision #{entry.current_revision.number} · до{' '}
+                  <time dateTime={preview.expires_at}>
+                    {new Date(preview.expires_at).toLocaleTimeString('ru-RU', {
+                      hour: '2-digit', minute: '2-digit',
+                    })}
+                  </time>
+                </p>
+              )}
+              {preview && preview.delivery_status !== 'delivered' && (
+                <button type="button" disabled={previewBusy}
+                  onClick={() => void openPreview(preview.id)} style={{ marginTop: 8 }}>
+                  Повторить доставку
+                </button>
+              )}
+            </StatusBanner>
+          )}
+        </div>
       )}
     </section>
   )

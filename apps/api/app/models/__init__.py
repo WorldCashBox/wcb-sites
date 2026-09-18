@@ -206,6 +206,37 @@ class Revision(Base):
     entry: Mapped[Entry] = relationship(back_populates="revisions")
 
 
+class PreviewSnapshot(Base):
+    __tablename__ = "preview_snapshots"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "site_id"], ["site_refs.org_id", "site_refs.id"],
+            name="fk_preview_snapshots_site_org", ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "entry_id", "revision_id"],
+            ["revisions.org_id", "revisions.entry_id", "revisions.id"],
+            name="fk_preview_snapshots_revision_org_entry", ondelete="RESTRICT",
+        ),
+        Index("ix_preview_snapshots_org_site_created", "org_id", "site_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    org_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    site_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    entry_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    revision_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    snapshot_checksum: Mapped[str] = mapped_column(String(71), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class AuditEvent(Base):
     __tablename__ = "audit_events"
     __table_args__ = (
