@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import uuid
 import re
 from datetime import datetime, timedelta, timezone
@@ -10,15 +11,26 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.checksum import payload_checksum
+from app.models import (
+    ObservedDeployment,
+    OUTBOX_TOPIC_RELEASE_DELIVER,
+    PreviewSnapshot,
+    RELEASE_ENVIRONMENT_PRODUCTION,
+    Release,
+    ReleaseItem,
+)
 from app.repositories import (
     AuditRepository,
     ContentTypeRepository,
     EntryRepository,
+    ObservedDeploymentRepository,
+    OutboxRepository,
+    ReleaseItemRepository,
+    ReleaseRepository,
     RevisionRepository,
     SiteRepository,
 )
 from app.security import validate_payload
-from app.models import PreviewSnapshot
 
 
 SITE_SETTINGS_SLUG = "site-settings"
@@ -55,6 +67,10 @@ class SitesService:
         self.entries = EntryRepository(db)
         self.revisions = RevisionRepository(db)
         self.audit = AuditRepository(db)
+        self.releases = ReleaseRepository(db)
+        self.release_items = ReleaseItemRepository(db)
+        self.outbox = OutboxRepository(db)
+        self.observed = ObservedDeploymentRepository(db)
 
     def list_sites(self, org_id: str):
         return self.sites.list_sites(org_id)
@@ -292,6 +308,391 @@ class SitesService:
     def list_audit(self, org_id: str, site_key: str, *, limit: int = 50):
         site = self._require_site(org_id, site_key)
         return self.audit.list_for_site(org_id, site.id, limit=limit)
+
+    def list_releases(self, org_id: str, site_key: str, *, limit: int = 50):
+        site = self._require_release_site(org_id, site_key)
+        releases = self.releases.list_for_site_env(
+            org_id, site.id, RELEASE_ENVIRONMENT_PRODUCTION, limit=limit
+        )
+        results: list[tuple[Release, ReleaseItem]] = []
+        for release in releases:
+            item = self.release_items.get_for_release(org_id, release.id)
+            if item is None:
+                raise RuntimeError(f"release {release.id} is missing release_items")
+            results.append((release, item))
+        return results
+
+    def get_deployment(self, org_id: str, site_key: str):
+        site = self._require_release_site(org_id, site_key)
+        environment = RELEASE_ENVIRONMENT_PRODUCTION
+        desired = self.releases.get_latest(org_id, site.id, environment)
+        observed = self.observed.get(org_id, site.id, environment)
+        sync_state = self._deployment_sync_state(desired, observed)
+        return site, environment, desired, observed, sync_state
+
+    def create_page_home_release(
+        self,
+        *,
+        org_id: str,
+        site_key: str,
+        actor_sub: str,
+        revision_id: uuid.UUID,
+        expected_observed_release_id: uuid.UUID | None,
+        request_id: str,
+    ) -> tuple[Release, ReleaseItem]:
+        self._require_release_site(org_id, site_key)
+        site, content_type, entry = self._resolve_entry(
+            org_id,
+            site_key,
+            PAGE_HOME_CONTENT_TYPE,
+            PAGE_HOME_SCHEMA_VERSION,
+            PAGE_HOME_ENTRY_KEY,
+            "page.home",
+        )
+        revision = self.revisions.get_by_id(org_id, revision_id)
+        if revision is None or revision.entry_id != entry.id:
+            raise ServiceError(404, "revision_not_found", "Revision not found")
+        self._assert_revision_integrity(content_type.json_schema, revision)
+        return self._create_release_transaction(
+            org_id=org_id,
+            site=site,
+            entry=entry,
+            revision=revision,
+            content_type_key=content_type.key,
+            schema_version=content_type.schema_version,
+            actor_sub=actor_sub,
+            expected_observed_release_id=expected_observed_release_id,
+            request_id=request_id,
+            audit_action="release.create",
+            rollback_of_id=None,
+            snapshot_entries=None,
+        )
+
+    def rollback_release(
+        self,
+        *,
+        org_id: str,
+        site_key: str,
+        actor_sub: str,
+        target_release_id: uuid.UUID,
+        expected_observed_release_id: uuid.UUID | None,
+        request_id: str,
+    ) -> tuple[Release, ReleaseItem]:
+        site = self._require_release_site(org_id, site_key)
+        target = self.releases.get_by_id(org_id, site.id, target_release_id)
+        if (
+            target is None
+            or target.environment != RELEASE_ENVIRONMENT_PRODUCTION
+            or target.status != "succeeded"
+        ):
+            raise ServiceError(404, "release_not_found", "Release not found")
+
+        target_item = self.release_items.get_for_release(org_id, target.id)
+        if target_item is None:
+            raise ServiceError(404, "release_not_found", "Release not found")
+
+        content_type = self.content_types.get(
+            org_id, site.id, PAGE_HOME_CONTENT_TYPE, PAGE_HOME_SCHEMA_VERSION
+        )
+        if content_type is None:
+            raise ServiceError(
+                404,
+                "content_type_not_found",
+                "page.home@1 is not configured for this site",
+            )
+        entry = self.entries.get_by_id(org_id, target_item.entry_id)
+        if entry is None or entry.site_id != site.id:
+            raise ServiceError(404, "entry_not_found", "page.home entry not found")
+        revision = self.revisions.get_by_id(org_id, target_item.revision_id)
+        if revision is None or revision.entry_id != entry.id:
+            raise ServiceError(404, "revision_not_found", "Revision not found")
+
+        snapshot_entries = self._assert_rollback_target_snapshot(
+            org_id=org_id,
+            site=site,
+            target=target,
+            target_item=target_item,
+            revision=revision,
+            json_schema=content_type.json_schema,
+        )
+
+        return self._create_release_transaction(
+            org_id=org_id,
+            site=site,
+            entry=entry,
+            revision=revision,
+            content_type_key=content_type.key,
+            schema_version=content_type.schema_version,
+            actor_sub=actor_sub,
+            expected_observed_release_id=expected_observed_release_id,
+            request_id=request_id,
+            audit_action="release.rollback",
+            rollback_of_id=target.id,
+            snapshot_entries=snapshot_entries,
+        )
+
+    def _create_release_transaction(
+        self,
+        *,
+        org_id: str,
+        site,
+        entry,
+        revision,
+        content_type_key: str,
+        schema_version: int,
+        actor_sub: str,
+        expected_observed_release_id: uuid.UUID | None,
+        request_id: str,
+        audit_action: str,
+        rollback_of_id: uuid.UUID | None,
+        snapshot_entries: list[dict[str, Any]] | None,
+    ) -> tuple[Release, ReleaseItem]:
+        environment = RELEASE_ENVIRONMENT_PRODUCTION
+        locked_site = self.sites.lock_by_id(org_id, site.id)
+        if locked_site is None:
+            raise ServiceError(404, "site_not_found", f"Site '{site.site_key}' not found")
+
+        observed = self.observed.get(org_id, site.id, environment)
+        self._assert_observed_expectation(expected_observed_release_id, observed)
+
+        release_id = uuid.uuid4()
+        number = self.releases.next_number(org_id, site.id, environment)
+        created_at = datetime.now(timezone.utc)
+        created_at_iso = created_at.isoformat().replace("+00:00", "Z")
+
+        if snapshot_entries is None:
+            entries_payload = [
+                {
+                    "content_type": content_type_key,
+                    "entry_key": entry.entry_key,
+                    "schema_version": schema_version,
+                    "revision_id": str(revision.id),
+                    "payload_checksum": revision.payload_checksum,
+                    "payload": revision.payload,
+                }
+            ]
+        else:
+            entries_payload = copy.deepcopy(snapshot_entries)
+
+        envelope = {
+            "release_id": str(release_id),
+            "org_id": org_id,
+            "site_key": site.site_key,
+            "environment": environment,
+            "release_number": number,
+            "renderer_contract": "worldcashbox@1",
+            "entries": entries_payload,
+            "assets": [],
+            "created_at": created_at_iso,
+        }
+        manifest_checksum = payload_checksum(envelope)
+        snapshot = {**envelope, "manifest_checksum": manifest_checksum}
+
+        try:
+            release = self.releases.create(
+                release_id=release_id,
+                org_id=org_id,
+                site_id=site.id,
+                environment=environment,
+                number=number,
+                status="queued",
+                snapshot=snapshot,
+                manifest_checksum=manifest_checksum,
+                rollback_of_id=rollback_of_id,
+                created_by=actor_sub,
+            )
+            item = self.release_items.create(
+                org_id=org_id,
+                site_id=site.id,
+                release_id=release.id,
+                entry_id=entry.id,
+                revision_id=revision.id,
+            )
+            delivery_key = f"{OUTBOX_TOPIC_RELEASE_DELIVER}:{release.id}"
+            self.outbox.create(
+                org_id=org_id,
+                topic=OUTBOX_TOPIC_RELEASE_DELIVER,
+                aggregate_id=release.id,
+                delivery_key=delivery_key,
+                payload={
+                    "release_id": str(release.id),
+                    "site_key": site.site_key,
+                    "environment": environment,
+                    "manifest_checksum": manifest_checksum,
+                },
+            )
+            audit_metadata: dict[str, Any] = {
+                "revision_id": str(revision.id),
+                "release_number": number,
+                "manifest_checksum": manifest_checksum,
+            }
+            if rollback_of_id is not None:
+                audit_metadata["rollback_of_id"] = str(rollback_of_id)
+            self.audit.create(
+                org_id=org_id,
+                site_id=site.id,
+                actor_sub=actor_sub,
+                action=audit_action,
+                entity_type="release",
+                entity_id=str(release.id),
+                result="success",
+                request_id=request_id,
+                metadata=audit_metadata,
+            )
+            self.db.commit()
+            self.db.refresh(release)
+            self.db.refresh(item)
+        except IntegrityError:
+            self.db.rollback()
+            raise ServiceError(
+                409,
+                "release_conflict",
+                "Concurrent release creation conflicted",
+            ) from None
+        except Exception:
+            self.db.rollback()
+            raise
+        return release, item
+
+    def _assert_revision_integrity(self, json_schema: dict[str, Any], revision) -> None:
+        if payload_checksum(revision.payload) != revision.payload_checksum:
+            raise ServiceError(
+                409,
+                "revision_checksum_mismatch",
+                "Revision integrity check failed",
+            )
+        if validate_payload(json_schema, revision.payload):
+            raise ServiceError(
+                409,
+                "revision_schema_mismatch",
+                "Revision no longer matches schema",
+            )
+
+    def _assert_rollback_target_snapshot(
+        self,
+        *,
+        org_id: str,
+        site,
+        target: Release,
+        target_item: ReleaseItem,
+        revision,
+        json_schema: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        snapshot = target.snapshot
+        if not isinstance(snapshot, dict):
+            raise ServiceError(
+                409, "release_snapshot_invalid", "Target snapshot is invalid"
+            )
+
+        without_checksum = {
+            key: value for key, value in snapshot.items() if key != "manifest_checksum"
+        }
+        recomputed = payload_checksum(without_checksum)
+        embedded = snapshot.get("manifest_checksum")
+        if (
+            recomputed != target.manifest_checksum
+            or embedded != target.manifest_checksum
+            or recomputed != embedded
+        ):
+            raise ServiceError(
+                409, "release_snapshot_invalid", "Target snapshot is invalid"
+            )
+
+        entries = snapshot.get("entries")
+        if (
+            snapshot.get("org_id") != org_id
+            or snapshot.get("site_key") != site.site_key
+            or snapshot.get("environment") != RELEASE_ENVIRONMENT_PRODUCTION
+            or snapshot.get("renderer_contract") != "worldcashbox@1"
+            or not isinstance(entries, list)
+            or len(entries) != 1
+        ):
+            raise ServiceError(
+                409, "release_snapshot_invalid", "Target snapshot is invalid"
+            )
+
+        entry_payload = entries[0]
+        if not isinstance(entry_payload, dict):
+            raise ServiceError(
+                409, "release_snapshot_invalid", "Target snapshot is invalid"
+            )
+
+        payload = entry_payload.get("payload")
+        if (
+            entry_payload.get("content_type") != PAGE_HOME_CONTENT_TYPE
+            or entry_payload.get("entry_key") != PAGE_HOME_ENTRY_KEY
+            or entry_payload.get("schema_version") != PAGE_HOME_SCHEMA_VERSION
+            or entry_payload.get("revision_id") != str(target_item.revision_id)
+            or not isinstance(payload, dict)
+        ):
+            raise ServiceError(
+                409, "release_snapshot_invalid", "Target snapshot is invalid"
+            )
+
+        expected_payload_checksum = payload_checksum(payload)
+        if entry_payload.get("payload_checksum") != expected_payload_checksum:
+            raise ServiceError(
+                409, "release_snapshot_invalid", "Target snapshot is invalid"
+            )
+        if validate_payload(json_schema, payload):
+            raise ServiceError(
+                409, "release_snapshot_invalid", "Target snapshot is invalid"
+            )
+
+        if (
+            target_item.entry_id != revision.entry_id
+            or target_item.revision_id != revision.id
+            or revision.payload != payload
+            or revision.payload_checksum != expected_payload_checksum
+            or payload_checksum(revision.payload) != revision.payload_checksum
+        ):
+            raise ServiceError(
+                409, "release_snapshot_invalid", "Target snapshot is invalid"
+            )
+
+        return copy.deepcopy(entries)
+
+    def _assert_observed_expectation(
+        self,
+        expected_observed_release_id: uuid.UUID | None,
+        observed: ObservedDeployment | None,
+    ) -> None:
+        actual = observed.release_id if observed is not None else None
+        if expected_observed_release_id != actual:
+            raise ServiceError(
+                409,
+                "deployment_conflict",
+                "Observed deployment does not match expectation",
+                details={
+                    "expected": (
+                        str(expected_observed_release_id)
+                        if expected_observed_release_id is not None
+                        else None
+                    ),
+                    "actual": str(actual) if actual is not None else None,
+                },
+            )
+
+    @staticmethod
+    def _deployment_sync_state(
+        desired: Release | None, observed: ObservedDeployment | None
+    ) -> str:
+        if desired is None:
+            return "pending"
+        if (
+            observed is not None
+            and observed.release_id == desired.id
+            and observed.manifest_checksum == desired.manifest_checksum
+        ):
+            return "in_sync"
+        if observed is None or desired.status in ("queued", "delivering", "unknown"):
+            return "pending"
+        return "drift"
+
+    def _require_release_site(self, org_id: str, site_key: str):
+        if org_id != "wcb" or site_key != "worldcashbox":
+            raise ServiceError(404, "site_not_found", "Release target not configured")
+        return self._require_site(org_id, site_key)
 
     def _require_site(self, org_id: str, site_key: str):
         site = self.sites.get_by_key(org_id, site_key)

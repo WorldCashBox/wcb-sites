@@ -110,3 +110,46 @@ class AuditEventOut(BaseModel):
         serialization_alias="metadata",
     )
     created_at: datetime
+
+
+class CreateReleaseRequest(BaseModel):
+    revision_id: uuid.UUID
+    expected_observed_release_id: uuid.UUID | None = None
+
+
+class RollbackReleaseRequest(BaseModel):
+    expected_observed_release_id: uuid.UUID | None = None
+
+
+class ReleaseOut(BaseModel):
+    id: uuid.UUID
+    number: int
+    status: str
+    environment: str
+    manifest_checksum: str
+    rollback_of_id: uuid.UUID | None
+    revision_id: uuid.UUID
+    created_by: str
+    created_at: datetime
+    observed_at: datetime | None = None
+
+
+class DesiredReleaseOut(BaseModel):
+    id: uuid.UUID
+    number: int
+    status: str
+    manifest_checksum: str
+    created_at: datetime
+
+
+class ObservedDeploymentOut(BaseModel):
+    release_id: uuid.UUID
+    manifest_checksum: str
+    observed_at: datetime
+
+
+class DeploymentOut(BaseModel):
+    desired: DesiredReleaseOut | None
+    observed: ObservedDeploymentOut | None
+    sync_state: str
+    environment: str

@@ -6,7 +6,17 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import AuditEvent, ContentType, Entry, Revision, SiteRef
+from app.models import (
+    AuditEvent,
+    ContentType,
+    Entry,
+    ObservedDeployment,
+    OutboxEvent,
+    Release,
+    ReleaseItem,
+    Revision,
+    SiteRef,
+)
 
 
 class SiteRepository:
@@ -31,6 +41,14 @@ class SiteRepository:
 
     def get_by_id(self, org_id: str, site_id: uuid.UUID) -> SiteRef | None:
         stmt = select(SiteRef).where(SiteRef.org_id == org_id, SiteRef.id == site_id)
+        return self.db.scalars(stmt).first()
+
+    def lock_by_id(self, org_id: str, site_id: uuid.UUID) -> SiteRef | None:
+        stmt = (
+            select(SiteRef)
+            .where(SiteRef.org_id == org_id, SiteRef.id == site_id)
+            .with_for_update()
+        )
         return self.db.scalars(stmt).first()
 
 
@@ -185,3 +203,174 @@ class AuditRepository:
             .limit(limit)
         )
         return list(self.db.scalars(stmt).all())
+
+
+class ReleaseRepository:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+
+    def list_for_site_env(
+        self,
+        org_id: str,
+        site_id: uuid.UUID,
+        environment: str,
+        *,
+        limit: int = 50,
+    ) -> list[Release]:
+        stmt = (
+            select(Release)
+            .where(
+                Release.org_id == org_id,
+                Release.site_id == site_id,
+                Release.environment == environment,
+            )
+            .order_by(Release.number.desc())
+            .limit(limit)
+        )
+        return list(self.db.scalars(stmt).all())
+
+    def get_by_id(
+        self, org_id: str, site_id: uuid.UUID, release_id: uuid.UUID
+    ) -> Release | None:
+        stmt = select(Release).where(
+            Release.org_id == org_id,
+            Release.site_id == site_id,
+            Release.id == release_id,
+        )
+        return self.db.scalars(stmt).first()
+
+    def get_latest(
+        self, org_id: str, site_id: uuid.UUID, environment: str
+    ) -> Release | None:
+        stmt = (
+            select(Release)
+            .where(
+                Release.org_id == org_id,
+                Release.site_id == site_id,
+                Release.environment == environment,
+            )
+            .order_by(Release.number.desc())
+            .limit(1)
+        )
+        return self.db.scalars(stmt).first()
+
+    def next_number(
+        self, org_id: str, site_id: uuid.UUID, environment: str
+    ) -> int:
+        from sqlalchemy import func
+
+        current = self.db.scalar(
+            select(func.coalesce(func.max(Release.number), 0)).where(
+                Release.org_id == org_id,
+                Release.site_id == site_id,
+                Release.environment == environment,
+            )
+        )
+        return int(current or 0) + 1
+
+    def create(
+        self,
+        *,
+        release_id: uuid.UUID,
+        org_id: str,
+        site_id: uuid.UUID,
+        environment: str,
+        number: int,
+        status: str,
+        snapshot: dict[str, Any],
+        manifest_checksum: str,
+        rollback_of_id: uuid.UUID | None,
+        created_by: str,
+    ) -> Release:
+        release = Release(
+            id=release_id,
+            org_id=org_id,
+            site_id=site_id,
+            environment=environment,
+            number=number,
+            status=status,
+            snapshot=snapshot,
+            manifest_checksum=manifest_checksum,
+            rollback_of_id=rollback_of_id,
+            created_by=created_by,
+        )
+        self.db.add(release)
+        self.db.flush()
+        return release
+
+
+class ReleaseItemRepository:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+
+    def create(
+        self,
+        *,
+        org_id: str,
+        site_id: uuid.UUID,
+        release_id: uuid.UUID,
+        entry_id: uuid.UUID,
+        revision_id: uuid.UUID,
+    ) -> ReleaseItem:
+        item = ReleaseItem(
+            org_id=org_id,
+            site_id=site_id,
+            release_id=release_id,
+            entry_id=entry_id,
+            revision_id=revision_id,
+        )
+        self.db.add(item)
+        self.db.flush()
+        return item
+
+    def get_for_release(
+        self, org_id: str, release_id: uuid.UUID
+    ) -> ReleaseItem | None:
+        stmt = select(ReleaseItem).where(
+            ReleaseItem.org_id == org_id,
+            ReleaseItem.release_id == release_id,
+        )
+        return self.db.scalars(stmt).first()
+
+
+class OutboxRepository:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+
+    def create(
+        self,
+        *,
+        org_id: str,
+        topic: str,
+        aggregate_id: uuid.UUID,
+        delivery_key: str,
+        payload: dict[str, Any],
+        status: str = "pending",
+    ) -> OutboxEvent:
+        event = OutboxEvent(
+            org_id=org_id,
+            topic=topic,
+            aggregate_id=aggregate_id,
+            delivery_key=delivery_key,
+            payload=payload,
+            status=status,
+            attempts=0,
+        )
+        self.db.add(event)
+        self.db.flush()
+        return event
+
+
+class ObservedDeploymentRepository:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+
+    def get(
+        self, org_id: str, site_id: uuid.UUID, environment: str
+    ) -> ObservedDeployment | None:
+        stmt = select(ObservedDeployment).where(
+            ObservedDeployment.org_id == org_id,
+            ObservedDeployment.site_id == site_id,
+            ObservedDeployment.environment == environment,
+        )
+        return self.db.scalars(stmt).first()

@@ -127,6 +127,7 @@ class Entry(Base):
             postgresql_where=text("archived_at IS NULL"),
         ),
         UniqueConstraint("org_id", "id", name="uq_entries_org_id"),
+        UniqueConstraint("org_id", "site_id", "id", name="uq_entries_org_site_id"),
         ForeignKeyConstraint(
             ["org_id", "site_id"],
             ["site_refs.org_id", "site_refs.id"],
@@ -266,4 +267,201 @@ class AuditEvent(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+RELEASE_STATUSES = ("queued", "delivering", "succeeded", "failed", "unknown")
+OUTBOX_STATUSES = ("pending", "claimed", "completed", "failed")
+RELEASE_ENVIRONMENT_PRODUCTION = "production"
+OUTBOX_TOPIC_RELEASE_DELIVER = "release.deliver"
+
+
+class Release(Base):
+    __tablename__ = "releases"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued', 'delivering', 'succeeded', 'failed', 'unknown')",
+            name="ck_releases_status",
+        ),
+        CheckConstraint("number >= 1", name="ck_releases_number_positive"),
+        UniqueConstraint("org_id", "id", name="uq_releases_org_id"),
+        UniqueConstraint("org_id", "site_id", "id", name="uq_releases_org_site_id"),
+        UniqueConstraint(
+            "org_id",
+            "site_id",
+            "environment",
+            "id",
+            name="uq_releases_org_site_env_id",
+        ),
+        UniqueConstraint(
+            "org_id",
+            "site_id",
+            "environment",
+            "number",
+            name="uq_releases_org_site_env_number",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "site_id"],
+            ["site_refs.org_id", "site_refs.id"],
+            name="fk_releases_site_org",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "site_id", "environment", "rollback_of_id"],
+            [
+                "releases.org_id",
+                "releases.site_id",
+                "releases.environment",
+                "releases.id",
+            ],
+            name="fk_releases_rollback_of",
+            ondelete="RESTRICT",
+        ),
+        Index(
+            "ix_releases_org_site_env_created",
+            "org_id",
+            "site_id",
+            "environment",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    org_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    site_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    environment: Mapped[str] = mapped_column(String(64), nullable=False)
+    number: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    manifest_checksum: Mapped[str] = mapped_column(String(71), nullable=False)
+    rollback_of_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+    created_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    observed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    items: Mapped[list[ReleaseItem]] = relationship(back_populates="release")
+
+
+class ReleaseItem(Base):
+    __tablename__ = "release_items"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id",
+            "release_id",
+            "entry_id",
+            name="uq_release_items_org_release_entry",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "site_id", "release_id"],
+            ["releases.org_id", "releases.site_id", "releases.id"],
+            name="fk_release_items_release_org_site",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "site_id", "entry_id"],
+            ["entries.org_id", "entries.site_id", "entries.id"],
+            name="fk_release_items_entry_org_site",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "entry_id", "revision_id"],
+            ["revisions.org_id", "revisions.entry_id", "revisions.id"],
+            name="fk_release_items_revision_org_entry",
+            ondelete="RESTRICT",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    org_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    site_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    release_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    entry_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    revision_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+
+    release: Mapped[Release] = relationship(back_populates="items")
+
+
+class OutboxEvent(Base):
+    __tablename__ = "outbox_events"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'claimed', 'completed', 'failed')",
+            name="ck_outbox_events_status",
+        ),
+        CheckConstraint("attempts >= 0", name="ck_outbox_events_attempts_nonneg"),
+        UniqueConstraint("delivery_key", name="uq_outbox_events_delivery_key"),
+        ForeignKeyConstraint(
+            ["org_id", "aggregate_id"],
+            ["releases.org_id", "releases.id"],
+            name="fk_outbox_events_release_org",
+            ondelete="CASCADE",
+        ),
+        Index("ix_outbox_events_available", "status", "available_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    org_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    topic: Mapped[str] = mapped_column(String(128), nullable=False)
+    aggregate_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    delivery_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    claimed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class ObservedDeployment(Base):
+    __tablename__ = "observed_deployments"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "site_id"],
+            ["site_refs.org_id", "site_refs.id"],
+            name="fk_observed_deployments_site_org",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "site_id", "environment", "release_id"],
+            [
+                "releases.org_id",
+                "releases.site_id",
+                "releases.environment",
+                "releases.id",
+            ],
+            name="fk_observed_deployments_release_org_site_env",
+            ondelete="RESTRICT",
+        ),
+    )
+
+    org_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    site_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    environment: Mapped[str] = mapped_column(String(64), primary_key=True)
+    release_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    manifest_checksum: Mapped[str] = mapped_column(String(71), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
     )

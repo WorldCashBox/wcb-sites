@@ -19,7 +19,8 @@ def _truncate(db_session):
     require_destructive_reset_confirmation(raw_url=TEST_DB_URL, explicit_confirm=True)
     db_session.execute(
         text(
-            "TRUNCATE audit_events, revisions, entries, content_types, site_refs "
+            "TRUNCATE observed_deployments, outbox_events, release_items, releases, "
+            "audit_events, revisions, entries, content_types, site_refs "
             "RESTART IDENTITY CASCADE"
         )
     )
