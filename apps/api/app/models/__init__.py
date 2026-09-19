@@ -272,8 +272,19 @@ class AuditEvent(Base):
 
 RELEASE_STATUSES = ("queued", "delivering", "succeeded", "failed", "unknown")
 OUTBOX_STATUSES = ("pending", "claimed", "completed", "failed")
+DELIVERY_ATTEMPT_STATUSES = ("delivering", "succeeded", "failed", "unknown")
 RELEASE_ENVIRONMENT_PRODUCTION = "production"
 OUTBOX_TOPIC_RELEASE_DELIVER = "release.deliver"
+# Initial delivery plus at most three automatic retries per outbox event.
+RELEASE_RETRY_DELAYS_SECONDS = (30, 120, 600)
+RELEASE_MAX_ATTEMPTS_PER_EVENT = 1 + len(RELEASE_RETRY_DELAYS_SECONDS)
+
+
+def release_delivery_key(release_id: uuid.UUID, generation: int) -> str:
+    if generation <= 1:
+        return f"{OUTBOX_TOPIC_RELEASE_DELIVER}:{release_id}"
+    return f"{OUTBOX_TOPIC_RELEASE_DELIVER}:{release_id}:retry:{generation}"
+
 
 
 class Release(Base):
@@ -427,10 +438,61 @@ class OutboxEvent(Base):
     claimed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class DeliveryAttempt(Base):
+    __tablename__ = "delivery_attempts"
+    __table_args__ = (
+        CheckConstraint("attempt >= 1", name="ck_delivery_attempts_attempt_positive"),
+        CheckConstraint(
+            "status IN ('delivering', 'succeeded', 'failed', 'unknown')",
+            name="ck_delivery_attempts_status",
+        ),
+        UniqueConstraint(
+            "outbox_event_id",
+            "attempt",
+            name="uq_delivery_attempts_event_attempt",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "release_id"],
+            ["releases.org_id", "releases.id"],
+            name="fk_delivery_attempts_release_org",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["outbox_event_id"],
+            ["outbox_events.id"],
+            name="fk_delivery_attempts_outbox",
+            ondelete="CASCADE",
+        ),
+        Index("ix_delivery_attempts_release", "org_id", "release_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    org_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    release_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    outbox_event_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), nullable=False
+    )
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False)
+    request_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    error_code: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
 

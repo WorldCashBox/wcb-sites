@@ -425,6 +425,36 @@ def rollback_release(
     return _release_out(release, item)
 
 
+@router.post(
+    "/sites/{site_key}/releases/{release_id}/retry",
+    response_model=ReleaseOut,
+)
+def retry_release(
+    site_key: str,
+    release_id: uuid.UUID,
+    principal: Principal = Depends(require_publish),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        release, item = service.retry_release(
+            org_id=principal.org_id,
+            site_key=site_key,
+            actor_sub=principal.sub,
+            release_id=release_id,
+            request_id=request_id,
+        )
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code,
+            code=exc.code,
+            message=exc.message,
+            request_id=request_id,
+            details=exc.details,
+        )
+    return _release_out(release, item)
+
+
 @router.get("/sites/{site_key}/deployment", response_model=DeploymentOut)
 def get_deployment(
     site_key: str,

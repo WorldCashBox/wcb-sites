@@ -112,12 +112,32 @@ transaction. A failure commits none of them.
    deployment, completes the outbox event and records audit.
 6. Definite rejection marks the attempt failed and schedules retries after
    30 seconds, 2 minutes and 10 minutes. After the third retry the release and
-   event become `failed`; manual retry creates a new outbox event for the same
-   immutable release.
+   event become `failed`.
 7. Network timeout after sending is `unknown`. Before re-delivery, the worker
    queries receiver deployment status. Matching observed ID/checksum completes
-   success; a different observed release makes the original event retryable.
+   success; a different observed release or confirmed absence allows an
+   idempotent POST of the same release ID. If the status endpoint is
+   unavailable, the worker must not blind-POST; it leaves `unknown` and
+   schedules the next retry.
 8. Stale leases are reclaimable. Redis loss cannot lose a queued operation.
+
+## Manual retry outbox history
+
+`POST /api/v1/sites/{site_key}/releases/{release_id}/retry` is allowed only for
+`failed` or `unknown` releases and requires `publish` (admin in this slice).
+
+Manual retry does **not** reuse the previous outbox row. The failed/unknown
+event remains in history. The API creates a new `OutboxEvent` with a new retry
+generation and unique delivery key:
+
+- generation 1 (initial publish/rollback): `release.deliver:{release_id}`
+- generation N>=2 (manual retry): `release.deliver:{release_id}:retry:{N}`
+
+Generation allocation is concurrent-safe under the site/release lock. The
+immutable Release returns to `queued`, audit records `release.retry`, and the
+whole operation is one database transaction. When the release was `unknown`,
+the next worker claim still reconciles via
+`GET /api/cms-release/deployment` before any POST.
 
 ## Rollback
 

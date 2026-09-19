@@ -18,6 +18,7 @@ from app.models import (
     RELEASE_ENVIRONMENT_PRODUCTION,
     Release,
     ReleaseItem,
+    release_delivery_key,
 )
 from app.repositories import (
     AuditRepository,
@@ -31,6 +32,7 @@ from app.repositories import (
     SiteRepository,
 )
 from app.security import validate_payload
+from app.services.release_worker import count_outbox_generations
 
 
 SITE_SETTINGS_SLUG = "site-settings"
@@ -431,6 +433,93 @@ class SitesService:
             snapshot_entries=snapshot_entries,
         )
 
+    def retry_release(
+        self,
+        *,
+        org_id: str,
+        site_key: str,
+        actor_sub: str,
+        release_id: uuid.UUID,
+        request_id: str,
+    ) -> tuple[Release, ReleaseItem]:
+        site = self._require_release_site(org_id, site_key)
+        locked_site = self.sites.lock_by_id(org_id, site.id)
+        if locked_site is None:
+            raise ServiceError(404, "site_not_found", f"Site '{site_key}' not found")
+
+        release = self.db.scalars(
+            select(Release)
+            .where(
+                Release.org_id == org_id,
+                Release.site_id == site.id,
+                Release.id == release_id,
+            )
+            .with_for_update()
+        ).first()
+        if release is None or release.environment != RELEASE_ENVIRONMENT_PRODUCTION:
+            raise ServiceError(404, "release_not_found", "Release not found")
+        if release.status not in {"failed", "unknown"}:
+            raise ServiceError(
+                409,
+                "release_retry_not_allowed",
+                "Release cannot be retried in its current state",
+            )
+
+        item = self.release_items.get_for_release(org_id, release.id)
+        if item is None:
+            raise ServiceError(404, "release_not_found", "Release not found")
+
+        generation = count_outbox_generations(self.db, org_id, release.id) + 1
+        delivery_key = release_delivery_key(release.id, generation)
+        requires_reconcile = release.status == "unknown"
+        try:
+            release.status = "queued"
+            release.observed_at = None
+            self.outbox.create(
+                org_id=org_id,
+                topic=OUTBOX_TOPIC_RELEASE_DELIVER,
+                aggregate_id=release.id,
+                delivery_key=delivery_key,
+                payload={
+                    "release_id": str(release.id),
+                    "site_key": site.site_key,
+                    "environment": release.environment,
+                    "manifest_checksum": release.manifest_checksum,
+                    "generation": generation,
+                    "requires_reconcile": requires_reconcile,
+                },
+            )
+            self.audit.create(
+                org_id=org_id,
+                site_id=site.id,
+                actor_sub=actor_sub,
+                action="release.retry",
+                entity_type="release",
+                entity_id=str(release.id),
+                result="success",
+                request_id=request_id,
+                metadata={
+                    "revision_id": str(item.revision_id),
+                    "release_number": release.number,
+                    "manifest_checksum": release.manifest_checksum,
+                    "generation": generation,
+                },
+            )
+            self.db.commit()
+            self.db.refresh(release)
+            self.db.refresh(item)
+        except IntegrityError:
+            self.db.rollback()
+            raise ServiceError(
+                409,
+                "release_retry_conflict",
+                "Concurrent retry conflicted",
+            ) from None
+        except Exception:
+            self.db.rollback()
+            raise
+        return release, item
+
     def _create_release_transaction(
         self,
         *,
@@ -508,7 +597,7 @@ class SitesService:
                 entry_id=entry.id,
                 revision_id=revision.id,
             )
-            delivery_key = f"{OUTBOX_TOPIC_RELEASE_DELIVER}:{release.id}"
+            delivery_key = release_delivery_key(release.id, 1)
             self.outbox.create(
                 org_id=org_id,
                 topic=OUTBOX_TOPIC_RELEASE_DELIVER,
@@ -519,6 +608,7 @@ class SitesService:
                     "site_key": site.site_key,
                     "environment": environment,
                     "manifest_checksum": manifest_checksum,
+                    "generation": 1,
                 },
             )
             audit_metadata: dict[str, Any] = {

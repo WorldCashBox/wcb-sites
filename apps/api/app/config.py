@@ -35,6 +35,15 @@ class Settings(BaseSettings):
     preview_delivery_secret: str = ""
     preview_delivery_timeout_seconds: float = Field(default=5.0, gt=0, le=15)
 
+    release_site_origin: str = "https://worldcashbox.ru"
+    release_delivery_secret: str = ""
+    release_delivery_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    release_worker_lease_seconds: int = Field(default=60, ge=5, le=3600)
+    release_worker_poll_seconds: float = Field(default=2.0, gt=0, le=60)
+    release_delivery_max_response_bytes: int = Field(
+        default=4096, ge=256, le=65_536
+    )
+
     @property
     def is_production(self) -> bool:
         return self.app_env.lower() in {"production", "prod"}
@@ -86,6 +95,27 @@ class Settings(BaseSettings):
             preview_url.hostname.lower() != "worldcashbox.ru"
         ):
             raise RuntimeError("Production PREVIEW_SITE_ORIGIN must be https://worldcashbox.ru")
+
+        release_url = urlsplit(self.release_site_origin.strip())
+        if (release_url.scheme not in {"http", "https"} or not release_url.hostname
+                or release_url.path not in {"", "/"} or release_url.query
+                or release_url.fragment or release_url.username or release_url.password):
+            raise RuntimeError("RELEASE_SITE_ORIGIN must be an absolute origin")
+        if self.is_production and (
+            release_url.scheme != "https"
+            or release_url.hostname.lower() != "worldcashbox.ru"
+        ):
+            raise RuntimeError(
+                "Production RELEASE_SITE_ORIGIN must be https://worldcashbox.ru"
+            )
+        if (
+            self.release_delivery_secret.strip()
+            and self.preview_delivery_secret.strip()
+            and self.release_delivery_secret == self.preview_delivery_secret
+        ):
+            raise RuntimeError(
+                "RELEASE_DELIVERY_SECRET must be distinct from PREVIEW_DELIVERY_SECRET"
+            )
 
     def auth_configured(self) -> bool:
         return bool(

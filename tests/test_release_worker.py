@@ -1,0 +1,585 @@
+from __future__ import annotations
+
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
+
+import httpx
+import pytest
+from alembic import command
+from alembic.config import Config
+from pathlib import Path
+from sqlalchemy import create_engine, func, inspect, select, text
+from sqlalchemy.orm import sessionmaker
+
+from app.config import Settings
+from app.integrations.release_delivery import ReleaseDeliveryClient
+from app.models import (
+    RELEASE_MAX_ATTEMPTS_PER_EVENT,
+    RELEASE_RETRY_DELAYS_SECONDS,
+    AuditEvent,
+    DeliveryAttempt,
+    ObservedDeployment,
+    OutboxEvent,
+    Release,
+    release_delivery_key,
+)
+from app.services.release_worker import ReleaseWorker
+from app.services.sites import SitesService
+from tests.conftest import TEST_DB_URL, auth_header, make_token
+from tests.db_guard import require_destructive_reset_confirmation
+
+ROOT = Path(__file__).resolve().parents[1]
+RELEASE_SECRET = "release-secret-value-with-32b-min!!"
+PREVIEW_SECRET = "preview-secret-value-with-32b-min!!"
+
+
+class FakeClock:
+    def __init__(self, start: datetime | None = None) -> None:
+        self.now = start or datetime(2026, 9, 20, 12, 0, tzinfo=timezone.utc)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, seconds: int) -> None:
+        self.now = self.now + timedelta(seconds=seconds)
+
+
+def _worker_settings() -> Settings:
+    return Settings(
+        _env_file=None,
+        office_jwt_secret="test-sites-secret",
+        office_jwt_issuer="https://office.test.local",
+        office_jwt_audience="sites",
+        office_url="https://office.test.local",
+        preview_site_origin="https://worldcashbox.ru",
+        preview_delivery_secret=PREVIEW_SECRET,
+        release_site_origin="https://worldcashbox.ru",
+        release_delivery_secret=RELEASE_SECRET,
+        release_delivery_timeout_seconds=2.0,
+        release_worker_lease_seconds=30,
+        release_worker_poll_seconds=0.1,
+        cors_origins="http://localhost:3010",
+        database_url=TEST_DB_URL,
+    )
+
+
+def _create_queued_release(db_session, seeded_db) -> Release:
+    service = SitesService(db_session)
+    release, _ = service.create_page_home_release(
+        org_id="wcb",
+        site_key="worldcashbox",
+        actor_sub="publisher",
+        revision_id=uuid.UUID(seeded_db["page_home_revision_id"]),
+        expected_observed_release_id=None,
+        request_id="req-create",
+    )
+    return release
+
+
+def _outbox_for(db_session, release_id: uuid.UUID) -> OutboxEvent:
+    event = db_session.scalar(
+        select(OutboxEvent)
+        .where(OutboxEvent.aggregate_id == release_id)
+        .order_by(OutboxEvent.created_at.desc())
+    )
+    assert event is not None
+    return event
+
+
+def _success_transport(release: Release):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(
+                200,
+                json={
+                    "release_id": str(release.id),
+                    "manifest_checksum": release.manifest_checksum,
+                    "applied_at": "2026-09-20T12:00:01Z",
+                    "replay": False,
+                },
+            )
+        return httpx.Response(404, json={"error": "missing"})
+
+    return httpx.MockTransport(handler)
+
+
+def test_migration_0007_upgrade_downgrade_upgrade(prepared_database):
+    require_destructive_reset_confirmation(raw_url=TEST_DB_URL, explicit_confirm=True)
+    cfg = Config(str(ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(ROOT / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", TEST_DB_URL)
+    engine = create_engine(TEST_DB_URL, future=True)
+    try:
+        command.downgrade(cfg, "0006_release_outbox")
+        insp = inspect(engine)
+        assert "delivery_attempts" not in insp.get_table_names()
+        command.upgrade(cfg, "head")
+        insp = inspect(engine)
+        assert "delivery_attempts" in insp.get_table_names()
+        cols = {column["name"] for column in insp.get_columns("outbox_events")}
+        assert "lease_expires_at" in cols
+    finally:
+        command.upgrade(cfg, "head")
+        engine.dispose()
+
+
+def test_two_workers_do_not_claim_same_event(prepared_database, seeded_db):
+    from app.db import engine
+
+    SessionFactory = sessionmaker(
+        bind=engine, autoflush=False, autocommit=False, future=True
+    )
+    setup = SessionFactory()
+    try:
+        release = _create_queued_release(setup, seeded_db)
+        release_id = release.id
+    finally:
+        setup.close()
+
+    barrier = threading.Barrier(2)
+    outcomes: list[uuid.UUID | None] = []
+    lock = threading.Lock()
+    settings = _worker_settings()
+
+    def worker() -> None:
+        db = SessionFactory()
+        try:
+            client = ReleaseDeliveryClient(
+                settings, transport=_success_transport_by_id(db, release_id)
+            )
+            w = ReleaseWorker(db, settings, client)
+            barrier.wait(timeout=10)
+            claimed = w.claim_next()
+            with lock:
+                outcomes.append(claimed[0].id if claimed else None)
+            if claimed:
+                db.rollback()
+        finally:
+            db.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(worker), pool.submit(worker)]
+        for future in as_completed(futures):
+            future.result(timeout=30)
+
+    claimed_ids = [item for item in outcomes if item is not None]
+    assert len(claimed_ids) == 1
+    assert outcomes.count(None) == 1
+
+
+def _success_transport_by_id(db_session, release_id: uuid.UUID):
+    release = db_session.get(Release, release_id)
+    assert release is not None
+    return _success_transport(release)
+
+
+def test_stale_claimed_event_is_reclaimed_and_fresh_is_not(db_session, seeded_db):
+    clock = FakeClock()
+    settings = _worker_settings()
+    release = _create_queued_release(db_session, seeded_db)
+    event = _outbox_for(db_session, release.id)
+    client = ReleaseDeliveryClient(settings, transport=_success_transport(release))
+    worker = ReleaseWorker(db_session, settings, client, clock=clock)
+
+    first = worker.claim_next()
+    assert first is not None
+    claimed_event, _, attempt, _ = first
+    assert claimed_event.status == "claimed"
+    assert attempt.status == "delivering"
+    lease_expires = claimed_event.lease_expires_at
+    assert lease_expires is not None
+
+    # Fresh lease must not be stolen.
+    other = ReleaseWorker(db_session, settings, client, clock=clock)
+    assert other.claim_next() is None
+
+    # Expire lease and reclaim.
+    clock.now = lease_expires + timedelta(seconds=1)
+    reclaimed = worker.claim_next()
+    assert reclaimed is not None
+    event2, _, attempt2, _ = reclaimed
+    assert event2.id == event.id
+    assert attempt2.attempt == 2
+    stale = db_session.scalar(
+        select(DeliveryAttempt).where(DeliveryAttempt.id == attempt.id)
+    )
+    assert stale is not None
+    assert stale.status == "unknown"
+    assert stale.error_code == "lease_expired"
+    db_session.rollback()
+
+
+def test_available_at_is_respected(db_session, seeded_db):
+    clock = FakeClock()
+    settings = _worker_settings()
+    release = _create_queued_release(db_session, seeded_db)
+    event = _outbox_for(db_session, release.id)
+    event.available_at = clock.now + timedelta(seconds=60)
+    db_session.commit()
+    client = ReleaseDeliveryClient(settings, transport=_success_transport(release))
+    worker = ReleaseWorker(db_session, settings, client, clock=clock)
+    assert worker.claim_next() is None
+    clock.advance(60)
+    assert worker.claim_next() is not None
+    db_session.rollback()
+
+
+def test_matching_acknowledgement_marks_success_and_observed(db_session, seeded_db):
+    clock = FakeClock()
+    settings = _worker_settings()
+    release = _create_queued_release(db_session, seeded_db)
+    client = ReleaseDeliveryClient(settings, transport=_success_transport(release))
+    worker = ReleaseWorker(db_session, settings, client, clock=clock)
+    assert worker.process_one() is True
+
+    db_session.expire_all()
+    release = db_session.get(Release, release.id)
+    event = _outbox_for(db_session, release.id)
+    attempt = db_session.scalar(select(DeliveryAttempt))
+    observed = db_session.get(
+        ObservedDeployment, (release.org_id, release.site_id, release.environment)
+    )
+    audit = db_session.scalar(
+        select(AuditEvent).where(AuditEvent.action == "release.deliver")
+    )
+    assert release.status == "succeeded"
+    assert release.observed_at is not None
+    assert event.status == "completed"
+    assert event.completed_at is not None
+    assert attempt.status == "succeeded"
+    assert observed is not None
+    assert observed.release_id == release.id
+    assert observed.manifest_checksum == release.manifest_checksum
+    assert audit is not None
+    assert "payload" not in audit.metadata_json
+    assert "secret" not in str(audit.metadata_json).lower()
+    assert "snapshot" not in audit.metadata_json
+
+
+def test_mismatched_ack_does_not_succeed(db_session, seeded_db):
+    clock = FakeClock()
+    settings = _worker_settings()
+    release = _create_queued_release(db_session, seeded_db)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "release_id": str(release.id),
+                "manifest_checksum": "sha256:" + ("0" * 64),
+                "applied_at": "2026-09-20T12:00:01Z",
+                "replay": False,
+            },
+        )
+
+    client = ReleaseDeliveryClient(settings, transport=httpx.MockTransport(handler))
+    worker = ReleaseWorker(db_session, settings, client, clock=clock)
+    worker.process_one()
+    db_session.expire_all()
+    release = db_session.get(Release, release.id)
+    attempt = db_session.scalar(select(DeliveryAttempt))
+    assert release.status == "delivering"
+    assert attempt.status == "failed"
+    assert attempt.error_code == "release_bad_acknowledgement"
+    assert db_session.get(
+        ObservedDeployment, (release.org_id, release.site_id, release.environment)
+    ) is None
+
+
+def test_timeout_marks_unknown_and_schedules_retry(db_session, seeded_db):
+    clock = FakeClock()
+    settings = _worker_settings()
+    release = _create_queued_release(db_session, seeded_db)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timeout")
+
+    client = ReleaseDeliveryClient(settings, transport=httpx.MockTransport(handler))
+    worker = ReleaseWorker(db_session, settings, client, clock=clock)
+    worker.process_one()
+    db_session.expire_all()
+    release = db_session.get(Release, release.id)
+    event = _outbox_for(db_session, release.id)
+    attempt = db_session.scalar(select(DeliveryAttempt))
+    assert release.status == "unknown"
+    assert attempt.status == "unknown"
+    assert event.status == "pending"
+    assert event.available_at == clock.now + timedelta(
+        seconds=RELEASE_RETRY_DELAYS_SECONDS[0]
+    )
+
+
+def test_unknown_matching_deployment_succeeds_without_second_post(db_session, seeded_db):
+    clock = FakeClock()
+    settings = _worker_settings()
+    release = _create_queued_release(db_session, seeded_db)
+    posts = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            posts["n"] += 1
+            raise httpx.ReadTimeout("timeout")
+        return httpx.Response(
+            200,
+            json={
+                "release_id": str(release.id),
+                "manifest_checksum": release.manifest_checksum,
+                "observed_at": "2026-09-20T12:00:05Z",
+            },
+        )
+
+    client = ReleaseDeliveryClient(settings, transport=httpx.MockTransport(handler))
+    worker = ReleaseWorker(db_session, settings, client, clock=clock)
+    worker.process_one()
+    assert posts["n"] == 1
+    clock.advance(RELEASE_RETRY_DELAYS_SECONDS[0])
+    worker.process_one()
+    assert posts["n"] == 1
+    db_session.expire_all()
+    release = db_session.get(Release, release.id)
+    assert release.status == "succeeded"
+    audit = db_session.scalar(
+        select(AuditEvent).where(AuditEvent.action == "release.reconcile")
+    )
+    assert audit is not None
+
+
+def test_unknown_unavailable_status_does_not_post(db_session, seeded_db):
+    clock = FakeClock()
+    settings = _worker_settings()
+    release = _create_queued_release(db_session, seeded_db)
+    posts = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            posts["n"] += 1
+            raise httpx.ReadTimeout("timeout")
+        return httpx.Response(503, json={"error": "down"})
+
+    client = ReleaseDeliveryClient(settings, transport=httpx.MockTransport(handler))
+    worker = ReleaseWorker(db_session, settings, client, clock=clock)
+    worker.process_one()
+    clock.advance(RELEASE_RETRY_DELAYS_SECONDS[0])
+    worker.process_one()
+    assert posts["n"] == 1
+    db_session.expire_all()
+    release = db_session.get(Release, release.id)
+    assert release.status == "unknown"
+    event = _outbox_for(db_session, release.id)
+    assert event.status == "pending"
+    assert event.attempts == 2
+
+
+def test_unknown_different_or_absent_allows_idempotent_post(db_session, seeded_db):
+    clock = FakeClock()
+    settings = _worker_settings()
+    release = _create_queued_release(db_session, seeded_db)
+    posts = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(
+                200, json={"release_id": None, "manifest_checksum": None}
+            )
+        posts["n"] += 1
+        if posts["n"] == 1:
+            raise httpx.ReadTimeout("timeout")
+        return httpx.Response(
+            200,
+            json={
+                "release_id": str(release.id),
+                "manifest_checksum": release.manifest_checksum,
+                "applied_at": "2026-09-20T12:01:00Z",
+                "replay": True,
+            },
+        )
+
+    client = ReleaseDeliveryClient(settings, transport=httpx.MockTransport(handler))
+    worker = ReleaseWorker(db_session, settings, client, clock=clock)
+    worker.process_one()
+    clock.advance(RELEASE_RETRY_DELAYS_SECONDS[0])
+    worker.process_one()
+    assert posts["n"] == 2
+    db_session.expire_all()
+    assert db_session.get(Release, release.id).status == "succeeded"
+
+
+def test_retry_schedule_and_terminal_failure(db_session, seeded_db):
+    clock = FakeClock()
+    settings = _worker_settings()
+    release = _create_queued_release(db_session, seeded_db)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={"error": "nope"})
+
+    client = ReleaseDeliveryClient(settings, transport=httpx.MockTransport(handler))
+    worker = ReleaseWorker(db_session, settings, client, clock=clock)
+
+    expected_delays = list(RELEASE_RETRY_DELAYS_SECONDS)
+    for index in range(RELEASE_MAX_ATTEMPTS_PER_EVENT):
+        worker.process_one()
+        db_session.expire_all()
+        event = _outbox_for(db_session, release.id)
+        if index < len(expected_delays):
+            assert event.status == "pending"
+            assert event.available_at == clock.now + timedelta(
+                seconds=expected_delays[index]
+            )
+            clock.advance(expected_delays[index])
+        else:
+            assert event.status == "failed"
+            assert event.completed_at is not None
+
+    db_session.expire_all()
+    release = db_session.get(Release, release.id)
+    assert release.status == "failed"
+    attempts = db_session.scalars(select(DeliveryAttempt)).all()
+    assert len(attempts) == RELEASE_MAX_ATTEMPTS_PER_EVENT
+    audit = db_session.scalar(
+        select(AuditEvent).where(AuditEvent.action == "release.fail")
+    )
+    assert audit is not None
+    assert audit.result == "failed"
+
+
+def test_manual_retry_creates_new_generation(client, db_session, seeded_db):
+    clock = FakeClock()
+    settings = _worker_settings()
+    release = _create_queued_release(db_session, seeded_db)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={"error": "nope"})
+
+    worker = ReleaseWorker(
+        db_session,
+        settings,
+        ReleaseDeliveryClient(settings, transport=httpx.MockTransport(handler)),
+        clock=clock,
+    )
+    for delay in RELEASE_RETRY_DELAYS_SECONDS:
+        worker.process_one()
+        clock.advance(delay)
+    worker.process_one()
+    db_session.expire_all()
+    assert db_session.get(Release, release.id).status == "failed"
+
+    response = client.post(
+        f"/api/v1/sites/worldcashbox/releases/{release.id}/retry",
+        headers=auth_header(make_token()),
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "queued"
+    events = list(
+        db_session.scalars(
+            select(OutboxEvent)
+            .where(OutboxEvent.aggregate_id == release.id)
+            .order_by(OutboxEvent.created_at.asc())
+        ).all()
+    )
+    assert len(events) == 2
+    assert events[0].delivery_key == release_delivery_key(release.id, 1)
+    assert events[0].status == "failed"
+    assert events[1].delivery_key == release_delivery_key(release.id, 2)
+    assert events[1].status == "pending"
+    assert events[1].payload["generation"] == 2
+    audit = db_session.scalar(
+        select(AuditEvent).where(AuditEvent.action == "release.retry")
+    )
+    assert audit is not None
+    assert "payload" not in audit.metadata_json
+
+
+def test_concurrent_manual_retry_unique_generations(prepared_database, seeded_db):
+    from app.db import engine
+
+    SessionFactory = sessionmaker(
+        bind=engine, autoflush=False, autocommit=False, future=True
+    )
+    setup = SessionFactory()
+    try:
+        release = _create_queued_release(setup, seeded_db)
+        release.status = "failed"
+        setup.commit()
+        release_id = release.id
+    finally:
+        setup.close()
+
+    barrier = threading.Barrier(2)
+    results: list[tuple[int, str | None]] = []
+    lock = threading.Lock()
+
+    def worker(label: str) -> None:
+        db = SessionFactory()
+        try:
+            service = SitesService(db)
+            barrier.wait(timeout=10)
+            try:
+                release, _ = service.retry_release(
+                    org_id="wcb",
+                    site_key="worldcashbox",
+                    actor_sub=f"admin-{label}",
+                    release_id=release_id,
+                    request_id=f"retry-{label}",
+                )
+                with lock:
+                    results.append((200, release.status))
+            except Exception as exc:  # noqa: BLE001
+                code = getattr(exc, "code", type(exc).__name__)
+                with lock:
+                    results.append((getattr(exc, "status_code", 500), str(code)))
+        finally:
+            db.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(worker, "A"), pool.submit(worker, "B")]
+        for future in as_completed(futures):
+            future.result(timeout=30)
+
+    assert sorted(status for status, _ in results) == [200, 409] or sorted(
+        status for status, _ in results
+    ) == [200, 200]
+    verify = SessionFactory()
+    try:
+        keys = list(
+            verify.scalars(
+                select(OutboxEvent.delivery_key).where(
+                    OutboxEvent.aggregate_id == release_id
+                )
+            ).all()
+        )
+        assert len(keys) == len(set(keys))
+        assert release_delivery_key(release_id, 1) in keys
+    finally:
+        verify.close()
+
+
+def test_manager_cannot_retry_and_cross_org_hidden(client, db_session, seeded_db):
+    release = _create_queued_release(db_session, seeded_db)
+    release.status = "failed"
+    db_session.commit()
+
+    denied = client.post(
+        f"/api/v1/sites/worldcashbox/releases/{release.id}/retry",
+        headers=auth_header(make_token(role="manager")),
+    )
+    assert denied.status_code == 403
+
+    foreign = client.post(
+        f"/api/v1/sites/worldcashbox/releases/{release.id}/retry",
+        headers=auth_header(make_token(org_id="other-org")),
+    )
+    assert foreign.status_code == 404
+
+    queued = client.post(
+        f"/api/v1/sites/worldcashbox/releases/{release.id}/retry",
+        headers=auth_header(make_token()),
+    )
+    assert queued.status_code == 200
+    again = client.post(
+        f"/api/v1/sites/worldcashbox/releases/{release.id}/retry",
+        headers=auth_header(make_token()),
+    )
+    assert again.status_code == 409
+    assert again.json()["error"]["code"] == "release_retry_not_allowed"
