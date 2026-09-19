@@ -583,3 +583,306 @@ def test_manager_cannot_retry_and_cross_org_hidden(client, db_session, seeded_db
     )
     assert again.status_code == 409
     assert again.json()["error"]["code"] == "release_retry_not_allowed"
+
+
+def test_late_success_after_reclaim_cannot_corrupt_failure_path(
+    prepared_database, seeded_db
+):
+    from app.db import engine
+    from app.integrations.release_delivery import ReleaseAcknowledgement
+
+    SessionFactory = sessionmaker(
+        bind=engine, autoflush=False, autocommit=False, future=True
+    )
+    clock = FakeClock()
+    settings = _worker_settings()
+
+    setup = SessionFactory()
+    try:
+        release = _create_queued_release(setup, seeded_db)
+        release_id = release.id
+        checksum = release.manifest_checksum
+    finally:
+        setup.close()
+
+    session_a = SessionFactory()
+    session_b = SessionFactory()
+    try:
+        worker_a = ReleaseWorker(
+            session_a,
+            settings,
+            ReleaseDeliveryClient(settings, transport=_success_transport_by_id(session_a, release_id)),
+            clock=clock,
+        )
+        claimed_a = worker_a.claim_next()
+        assert claimed_a is not None
+        event_a, release_a, attempt_a, _ = claimed_a
+        attempt_a_id = attempt_a.id
+        lease_expires = event_a.lease_expires_at
+        assert lease_expires is not None
+
+        clock.now = lease_expires + timedelta(seconds=1)
+
+        def fail_handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(500, json={"error": "nope"})
+
+        worker_b = ReleaseWorker(
+            session_b,
+            settings,
+            ReleaseDeliveryClient(settings, transport=httpx.MockTransport(fail_handler)),
+            clock=clock,
+        )
+        claimed_b = worker_b.claim_next()
+        assert claimed_b is not None
+        event_b, release_b, attempt_b, _ = claimed_b
+        assert attempt_b.attempt == 2
+
+        worker_a._mark_success(
+            event_a,
+            release_a,
+            attempt_a,
+            ReleaseAcknowledgement(
+                release_id=release_id,
+                manifest_checksum=checksum,
+                applied_at="2026-09-20T12:00:01Z",
+                replay=False,
+            ),
+        )
+        worker_b._mark_failed_or_retry(
+            event_b, release_b, attempt_b, "release_delivery_failed"
+        )
+    finally:
+        session_a.close()
+        session_b.close()
+
+    verify = SessionFactory()
+    try:
+        release = verify.get(Release, release_id)
+        event = verify.scalar(
+            select(OutboxEvent).where(OutboxEvent.aggregate_id == release_id)
+        )
+        attempt1 = verify.get(DeliveryAttempt, attempt_a_id)
+        attempt2 = verify.scalar(
+            select(DeliveryAttempt).where(
+                DeliveryAttempt.outbox_event_id == event.id,
+                DeliveryAttempt.attempt == 2,
+            )
+        )
+        observed = verify.get(
+            ObservedDeployment, (release.org_id, release.site_id, release.environment)
+        )
+        success_audits = verify.scalar(
+            select(func.count())
+            .select_from(AuditEvent)
+            .where(AuditEvent.action == "release.deliver")
+        )
+        assert release.status == "delivering"
+        assert event.status == "pending"
+        assert event.attempts == 2
+        assert attempt1.status == "unknown"
+        assert attempt1.error_code == "lease_expired"
+        assert attempt2.status == "failed"
+        assert attempt2.error_code == "release_delivery_failed"
+        assert observed is None
+        assert success_audits == 0
+    finally:
+        verify.close()
+
+
+def test_late_failure_after_reclaim_success_is_ignored(prepared_database, seeded_db):
+    from app.db import engine
+    from app.integrations.release_delivery import ReleaseAcknowledgement
+
+    SessionFactory = sessionmaker(
+        bind=engine, autoflush=False, autocommit=False, future=True
+    )
+    clock = FakeClock()
+    settings = _worker_settings()
+
+    setup = SessionFactory()
+    try:
+        release = _create_queued_release(setup, seeded_db)
+        release_id = release.id
+        checksum = release.manifest_checksum
+        site_id = release.site_id
+        org_id = release.org_id
+        environment = release.environment
+    finally:
+        setup.close()
+
+    session_a = SessionFactory()
+    session_b = SessionFactory()
+    try:
+        worker_a = ReleaseWorker(
+            session_a,
+            settings,
+            ReleaseDeliveryClient(settings, transport=_success_transport_by_id(session_a, release_id)),
+            clock=clock,
+        )
+        claimed_a = worker_a.claim_next()
+        assert claimed_a is not None
+        event_a, release_a, attempt_a, _ = claimed_a
+        attempt_a_id = attempt_a.id
+        clock.now = event_a.lease_expires_at + timedelta(seconds=1)
+
+        worker_b = ReleaseWorker(
+            session_b,
+            settings,
+            ReleaseDeliveryClient(settings, transport=_success_transport_by_id(session_b, release_id)),
+            clock=clock,
+        )
+        claimed_b = worker_b.claim_next()
+        assert claimed_b is not None
+        event_b, release_b, attempt_b, _ = claimed_b
+        attempt_b_id = attempt_b.id
+
+        worker_b._mark_success(
+            event_b,
+            release_b,
+            attempt_b,
+            ReleaseAcknowledgement(
+                release_id=release_id,
+                manifest_checksum=checksum,
+                applied_at="2026-09-20T12:00:01Z",
+                replay=False,
+            ),
+        )
+        worker_a._mark_failed_or_retry(
+            event_a, release_a, attempt_a, "release_delivery_failed"
+        )
+        worker_a._mark_unknown(event_a, release_a, attempt_a, "release_delivery_unknown")
+    finally:
+        session_a.close()
+        session_b.close()
+
+    verify = SessionFactory()
+    try:
+        release = verify.get(Release, release_id)
+        event = verify.scalar(
+            select(OutboxEvent).where(OutboxEvent.aggregate_id == release_id)
+        )
+        attempt1 = verify.get(DeliveryAttempt, attempt_a_id)
+        attempt2 = verify.get(DeliveryAttempt, attempt_b_id)
+        observed = verify.get(ObservedDeployment, (org_id, site_id, environment))
+        assert release.status == "succeeded"
+        assert event.status == "completed"
+        assert event.attempts == 2
+        assert attempt1.status == "unknown"
+        assert attempt1.error_code == "lease_expired"
+        assert attempt2.status == "succeeded"
+        assert observed is not None
+        assert observed.release_id == release_id
+        assert observed.manifest_checksum == checksum
+        assert (
+            verify.scalar(
+                select(func.count())
+                .select_from(AuditEvent)
+                .where(AuditEvent.action == "release.deliver")
+            )
+            == 1
+        )
+        assert (
+            verify.scalar(
+                select(func.count())
+                .select_from(AuditEvent)
+                .where(AuditEvent.action == "release.fail")
+            )
+            == 0
+        )
+    finally:
+        verify.close()
+
+
+def test_stale_result_does_not_mutate_current_owner_rows(prepared_database, seeded_db):
+    from app.db import engine
+    from app.integrations.release_delivery import ReleaseAcknowledgement
+
+    SessionFactory = sessionmaker(
+        bind=engine, autoflush=False, autocommit=False, future=True
+    )
+    clock = FakeClock()
+    settings = _worker_settings()
+
+    setup = SessionFactory()
+    try:
+        release = _create_queued_release(setup, seeded_db)
+        release_id = release.id
+        checksum = release.manifest_checksum
+    finally:
+        setup.close()
+
+    session_a = SessionFactory()
+    session_b = SessionFactory()
+    try:
+        worker_a = ReleaseWorker(
+            session_a,
+            settings,
+            ReleaseDeliveryClient(settings, transport=_success_transport_by_id(session_a, release_id)),
+            clock=clock,
+        )
+        claimed_a = worker_a.claim_next()
+        event_a, release_a, attempt_a, _ = claimed_a
+        clock.now = event_a.lease_expires_at + timedelta(seconds=1)
+
+        worker_b = ReleaseWorker(
+            session_b,
+            settings,
+            ReleaseDeliveryClient(settings, transport=_success_transport_by_id(session_b, release_id)),
+            clock=clock,
+        )
+        claimed_b = worker_b.claim_next()
+        event_b, release_b, attempt_b, _ = claimed_b
+
+        # Snapshot current owner state before stale finalizers run.
+        owner_before = {
+            "event_status": event_b.status,
+            "event_attempts": event_b.attempts,
+            "attempt_status": attempt_b.status,
+            "release_status": release_b.status,
+        }
+
+        worker_a._mark_success(
+            event_a,
+            release_a,
+            attempt_a,
+            ReleaseAcknowledgement(
+                release_id=release_id,
+                manifest_checksum=checksum,
+                applied_at="2026-09-20T12:00:01Z",
+                replay=False,
+            ),
+        )
+        session_b.refresh(event_b)
+        session_b.refresh(attempt_b)
+        session_b.refresh(release_b)
+        assert event_b.status == owner_before["event_status"] == "claimed"
+        assert event_b.attempts == owner_before["event_attempts"] == 2
+        assert attempt_b.status == owner_before["attempt_status"] == "delivering"
+        assert release_b.status == owner_before["release_status"]
+
+        worker_b._mark_success(
+            event_b,
+            release_b,
+            attempt_b,
+            ReleaseAcknowledgement(
+                release_id=release_id,
+                manifest_checksum=checksum,
+                applied_at="2026-09-20T12:00:01Z",
+                replay=False,
+            ),
+        )
+    finally:
+        session_a.close()
+        session_b.close()
+
+    verify = SessionFactory()
+    try:
+        release = verify.get(Release, release_id)
+        event = verify.scalar(
+            select(OutboxEvent).where(OutboxEvent.aggregate_id == release_id)
+        )
+        assert release.status == "succeeded"
+        assert event.status == "completed"
+        assert event.attempts == 2
+    finally:
+        verify.close()

@@ -4,12 +4,11 @@ import logging
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
-from typing import Any
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.config import Settings
+from app.config import Settings, minimum_release_worker_lease_seconds
 from app.integrations.release_delivery import (
     ReleaseAcknowledgement,
     ReleaseDeliveryClient,
@@ -34,6 +33,15 @@ Clock = Callable[[], datetime]
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+# Re-export for callers/tests that historically imported from this module.
+__all__ = (
+    "ReleaseWorker",
+    "count_outbox_generations",
+    "minimum_release_worker_lease_seconds",
+    "utc_now",
+)
 
 
 class ReleaseWorker:
@@ -156,6 +164,69 @@ class ReleaseWorker:
             item.error_code = "lease_expired"
             item.finished_at = now
 
+    def _acquire_claim_fence(
+        self,
+        *,
+        event_id: uuid.UUID,
+        release_id: uuid.UUID,
+        attempt_id: uuid.UUID,
+        attempt_number: int,
+    ) -> tuple[OutboxEvent, Release, DeliveryAttempt] | None:
+        """Re-read claim under FOR UPDATE; None means this worker lost fencing."""
+        self.db.rollback()
+        event = self.db.scalars(
+            select(OutboxEvent)
+            .where(OutboxEvent.id == event_id)
+            .with_for_update()
+        ).first()
+        if (
+            event is None
+            or event.status != "claimed"
+            or int(event.attempts or 0) != attempt_number
+            or event.aggregate_id != release_id
+        ):
+            self.db.rollback()
+            return None
+
+        release = self.db.scalars(
+            select(Release)
+            .where(Release.org_id == event.org_id, Release.id == release_id)
+            .with_for_update()
+        ).first()
+        if release is None:
+            self.db.rollback()
+            return None
+
+        attempt = self.db.scalars(
+            select(DeliveryAttempt)
+            .where(DeliveryAttempt.id == attempt_id)
+            .with_for_update()
+        ).first()
+        if (
+            attempt is None
+            or attempt.outbox_event_id != event.id
+            or attempt.release_id != release.id
+            or attempt.org_id != event.org_id
+            or attempt.attempt != attempt_number
+            or attempt.status != "delivering"
+        ):
+            self.db.rollback()
+            return None
+        return event, release, attempt
+
+    def _with_claim_fence(
+        self,
+        event: OutboxEvent,
+        release: Release,
+        attempt: DeliveryAttempt,
+    ) -> tuple[OutboxEvent, Release, DeliveryAttempt] | None:
+        return self._acquire_claim_fence(
+            event_id=event.id,
+            release_id=release.id,
+            attempt_id=attempt.id,
+            attempt_number=attempt.attempt,
+        )
+
     def _deliver_claimed(
         self,
         event: OutboxEvent,
@@ -197,9 +268,6 @@ class ReleaseWorker:
         try:
             status = self.client.get_deployment()
         except ReleaseDeliveryError as exc:
-            if exc.code == "release_status_unavailable":
-                self._mark_unknown(event, release, attempt, exc.code)
-                return True
             self._mark_unknown(event, release, attempt, exc.code)
             return True
 
@@ -221,8 +289,7 @@ class ReleaseWorker:
             )
             return True
         # Receiver confirms absence or a different release: allow idempotent POST.
-        release.status = "delivering"
-        self.db.flush()
+        # Do not mutate canonical rows until a fenced finalizer owns the claim.
         return False
 
     def _mark_success(
@@ -234,7 +301,6 @@ class ReleaseWorker:
         *,
         action: str = "release.deliver",
     ) -> None:
-        now = self.clock()
         if (
             ack.release_id != release.id
             or ack.manifest_checksum != release.manifest_checksum
@@ -252,6 +318,17 @@ class ReleaseWorker:
             return
         if observed_at.tzinfo is None:
             observed_at = observed_at.replace(tzinfo=timezone.utc)
+
+        fenced = self._with_claim_fence(event, release, attempt)
+        if fenced is None:
+            logger.info(
+                "dropping stale success for outbox_event_id=%s attempt=%s",
+                event.id,
+                attempt.attempt,
+            )
+            return
+        event, release, attempt = fenced
+        now = self.clock()
 
         attempt.status = "succeeded"
         attempt.error_code = None
@@ -296,6 +373,15 @@ class ReleaseWorker:
         attempt: DeliveryAttempt,
         error_code: str,
     ) -> None:
+        fenced = self._with_claim_fence(event, release, attempt)
+        if fenced is None:
+            logger.info(
+                "dropping stale unknown for outbox_event_id=%s attempt=%s",
+                event.id,
+                attempt.attempt,
+            )
+            return
+        event, release, attempt = fenced
         now = self.clock()
         attempt.status = "unknown"
         attempt.error_code = error_code
@@ -311,6 +397,15 @@ class ReleaseWorker:
         attempt: DeliveryAttempt,
         error_code: str,
     ) -> None:
+        fenced = self._with_claim_fence(event, release, attempt)
+        if fenced is None:
+            logger.info(
+                "dropping stale failure for outbox_event_id=%s attempt=%s",
+                event.id,
+                attempt.attempt,
+            )
+            return
+        event, release, attempt = fenced
         now = self.clock()
         attempt.status = "failed"
         attempt.error_code = error_code

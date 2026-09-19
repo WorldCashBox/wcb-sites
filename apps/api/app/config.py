@@ -8,6 +8,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 ROOT_DIR = Path(__file__).resolve().parents[3]
 
 
+def minimum_release_worker_lease_seconds(delivery_timeout_seconds: float) -> int:
+    """Lease must cover reconciliation GET + delivery POST worst case."""
+    return max(5, int(2 * float(delivery_timeout_seconds) + 0.999999))
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=(ROOT_DIR / ".env", ".env"),
@@ -115,6 +120,17 @@ class Settings(BaseSettings):
         ):
             raise RuntimeError(
                 "RELEASE_DELIVERY_SECRET must be distinct from PREVIEW_DELIVERY_SECRET"
+            )
+
+        min_lease = minimum_release_worker_lease_seconds(
+            self.release_delivery_timeout_seconds
+        )
+        if self.release_worker_lease_seconds < min_lease:
+            raise RuntimeError(
+                "RELEASE_WORKER_LEASE_SECONDS must be at least "
+                f"{min_lease} to cover reconciliation GET plus delivery POST "
+                f"(2 * RELEASE_DELIVERY_TIMEOUT_SECONDS="
+                f"{self.release_delivery_timeout_seconds})"
             )
 
     def auth_configured(self) -> bool:

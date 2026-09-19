@@ -152,3 +152,24 @@ def test_release_secret_must_differ_from_preview():
             release_delivery_secret=PREVIEW_SECRET,
             preview_delivery_secret=PREVIEW_SECRET,
         ).validate_runtime_safety()
+
+
+def test_lease_must_cover_reconciliation_get_plus_post():
+    from app.config import minimum_release_worker_lease_seconds
+
+    timeout = 10.0
+    min_lease = minimum_release_worker_lease_seconds(timeout)
+    assert min_lease == 20
+    with pytest.raises(RuntimeError, match="RELEASE_WORKER_LEASE_SECONDS"):
+        _settings(
+            release_delivery_timeout_seconds=timeout,
+            release_worker_lease_seconds=min_lease - 1,
+            release_delivery_secret=RELEASE_SECRET,
+            preview_delivery_secret=PREVIEW_SECRET,
+        ).validate_runtime_safety()
+    _settings(
+        release_delivery_timeout_seconds=timeout,
+        release_worker_lease_seconds=min_lease,
+        release_delivery_secret=RELEASE_SECRET,
+        preview_delivery_secret=PREVIEW_SECRET,
+    ).validate_runtime_safety()
