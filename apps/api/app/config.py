@@ -1,3 +1,4 @@
+import math
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -9,8 +10,8 @@ ROOT_DIR = Path(__file__).resolve().parents[3]
 
 
 def minimum_release_worker_lease_seconds(delivery_timeout_seconds: float) -> int:
-    """Lease must cover reconciliation GET + delivery POST worst case."""
-    return max(5, int(2 * float(delivery_timeout_seconds) + 0.999999))
+    """Lease must cover reconciliation GET + delivery POST plus a safety buffer."""
+    return math.ceil(2 * float(delivery_timeout_seconds)) + 5
 
 
 class Settings(BaseSettings):
@@ -129,8 +130,8 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "RELEASE_WORKER_LEASE_SECONDS must be at least "
                 f"{min_lease} to cover reconciliation GET plus delivery POST "
-                f"(2 * RELEASE_DELIVERY_TIMEOUT_SECONDS="
-                f"{self.release_delivery_timeout_seconds})"
+                f"(ceil(2 * RELEASE_DELIVERY_TIMEOUT_SECONDS) + 5; "
+                f"timeout={self.release_delivery_timeout_seconds})"
             )
 
     def auth_configured(self) -> bool:

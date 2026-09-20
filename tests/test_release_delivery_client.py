@@ -159,7 +159,7 @@ def test_lease_must_cover_reconciliation_get_plus_post():
 
     timeout = 10.0
     min_lease = minimum_release_worker_lease_seconds(timeout)
-    assert min_lease == 20
+    assert min_lease == 25
     with pytest.raises(RuntimeError, match="RELEASE_WORKER_LEASE_SECONDS"):
         _settings(
             release_delivery_timeout_seconds=timeout,
@@ -173,3 +173,5 @@ def test_lease_must_cover_reconciliation_get_plus_post():
         release_delivery_secret=RELEASE_SECRET,
         preview_delivery_secret=PREVIEW_SECRET,
     ).validate_runtime_safety()
+    assert minimum_release_worker_lease_seconds(2.0) == 9
+    assert minimum_release_worker_lease_seconds(2.1) == 10

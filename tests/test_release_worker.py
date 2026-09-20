@@ -537,9 +537,7 @@ def test_concurrent_manual_retry_unique_generations(prepared_database, seeded_db
         for future in as_completed(futures):
             future.result(timeout=30)
 
-    assert sorted(status for status, _ in results) == [200, 409] or sorted(
-        status for status, _ in results
-    ) == [200, 200]
+    assert sorted(status for status, _ in results) == [200, 409]
     verify = SessionFactory()
     try:
         keys = list(
@@ -551,8 +549,425 @@ def test_concurrent_manual_retry_unique_generations(prepared_database, seeded_db
         )
         assert len(keys) == len(set(keys))
         assert release_delivery_key(release_id, 1) in keys
+        active = list(
+            verify.scalars(
+                select(OutboxEvent).where(
+                    OutboxEvent.aggregate_id == release_id,
+                    OutboxEvent.status.in_(("pending", "claimed")),
+                )
+            ).all()
+        )
+        assert len(active) == 1
     finally:
         verify.close()
+
+
+def test_migration_0008_upgrade_downgrade_upgrade(prepared_database):
+    require_destructive_reset_confirmation(raw_url=TEST_DB_URL, explicit_confirm=True)
+    cfg = Config(str(ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(ROOT / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", TEST_DB_URL)
+    engine = create_engine(TEST_DB_URL, future=True)
+    try:
+        command.downgrade(cfg, "0007_delivery_attempts")
+        with engine.connect() as conn:
+            indexes = {
+                row[0]
+                for row in conn.execute(
+                    text(
+                        "SELECT indexname FROM pg_indexes "
+                        "WHERE tablename = 'outbox_events'"
+                    )
+                )
+            }
+            assert "uq_outbox_events_active_org_aggregate_topic" not in indexes
+            check = conn.execute(
+                text(
+                    "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                    "WHERE conname = 'ck_outbox_events_status'"
+                )
+            ).scalar_one()
+            assert "superseded" not in check
+
+        command.upgrade(cfg, "head")
+        with engine.connect() as conn:
+            indexes = {
+                row[0]
+                for row in conn.execute(
+                    text(
+                        "SELECT indexname FROM pg_indexes "
+                        "WHERE tablename = 'outbox_events'"
+                    )
+                )
+            }
+            assert "uq_outbox_events_active_org_aggregate_topic" in indexes
+            check = conn.execute(
+                text(
+                    "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                    "WHERE conname = 'ck_outbox_events_status'"
+                )
+            ).scalar_one()
+            assert "superseded" in check
+    finally:
+        command.upgrade(cfg, "head")
+        engine.dispose()
+
+
+def test_unknown_retry_supersedes_pending_and_blocks_old_claim(
+    prepared_database, seeded_db
+):
+    from app.db import engine
+    from app.integrations.release_delivery import ReleaseAcknowledgement
+
+    SessionFactory = sessionmaker(
+        bind=engine, autoflush=False, autocommit=False, future=True
+    )
+    setup = SessionFactory()
+    try:
+        release = _create_queued_release(setup, seeded_db)
+        release_id = release.id
+        checksum = release.manifest_checksum
+        event = _outbox_for(setup, release_id)
+        event.status = "pending"
+        release.status = "unknown"
+        setup.commit()
+        old_event_id = event.id
+    finally:
+        setup.close()
+
+    service_db = SessionFactory()
+    try:
+        service = SitesService(service_db)
+        retried, _ = service.retry_release(
+            org_id="wcb",
+            site_key="worldcashbox",
+            actor_sub="admin-retry",
+            release_id=release_id,
+            request_id="retry-unknown",
+        )
+        assert retried.status == "queued"
+    finally:
+        service_db.close()
+
+    verify = SessionFactory()
+    try:
+        events = list(
+            verify.scalars(
+                select(OutboxEvent)
+                .where(OutboxEvent.aggregate_id == release_id)
+                .order_by(OutboxEvent.created_at.asc())
+            ).all()
+        )
+        assert len(events) == 2
+        old_event, new_event = events
+        assert old_event.id == old_event_id
+        assert old_event.status == "superseded"
+        assert old_event.completed_at is not None
+        assert old_event.claimed_at is None
+        assert old_event.lease_expires_at is None
+        assert new_event.status == "pending"
+        assert new_event.delivery_key == release_delivery_key(release_id, 2)
+        assert new_event.payload["generation"] == 2
+        assert new_event.payload["requires_reconcile"] is True
+
+        claimable_old = verify.scalar(
+            select(OutboxEvent).where(
+                OutboxEvent.id == old_event_id,
+                OutboxEvent.status.in_(("pending", "claimed")),
+            )
+        )
+        assert claimable_old is None
+    finally:
+        verify.close()
+
+    stale_db = SessionFactory()
+    try:
+        settings = _worker_settings()
+        worker = ReleaseWorker(
+            stale_db,
+            settings,
+            ReleaseDeliveryClient(
+                settings, transport=httpx.MockTransport(lambda r: httpx.Response(500))
+            ),
+        )
+        stale_event = stale_db.get(OutboxEvent, old_event_id)
+        assert stale_event is not None
+        stale_attempt = DeliveryAttempt(
+            id=uuid.uuid4(),
+            org_id=stale_event.org_id,
+            release_id=release_id,
+            outbox_event_id=stale_event.id,
+            attempt=max(int(stale_event.attempts or 0), 1),
+            request_id=str(uuid.uuid4()),
+            status="delivering",
+            started_at=datetime.now(timezone.utc),
+        )
+        stale_db.add(stale_attempt)
+        stale_db.commit()
+        release_row = stale_db.get(Release, release_id)
+        assert release_row is not None
+        worker._mark_success(
+            stale_event,
+            release_row,
+            stale_attempt,
+            ReleaseAcknowledgement(
+                release_id=release_id,
+                manifest_checksum=checksum,
+                applied_at="2026-09-20T12:00:01Z",
+                replay=False,
+            ),
+        )
+        stale_db.expire_all()
+        assert stale_db.get(OutboxEvent, old_event_id).status == "superseded"
+        assert stale_db.get(Release, release_id).status == "queued"
+        assert (
+            stale_db.scalar(
+                select(func.count())
+                .select_from(ObservedDeployment)
+                .where(ObservedDeployment.release_id == release_id)
+            )
+            == 0
+        )
+    finally:
+        stale_db.close()
+
+    finish_db = SessionFactory()
+    try:
+        settings = _worker_settings()
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "GET":
+                return httpx.Response(
+                    200, json={"release_id": None, "manifest_checksum": None}
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "release_id": str(release_id),
+                    "manifest_checksum": checksum,
+                    "applied_at": "2026-09-20T12:00:01Z",
+                    "replay": False,
+                },
+            )
+
+        worker = ReleaseWorker(
+            finish_db,
+            settings,
+            ReleaseDeliveryClient(settings, transport=httpx.MockTransport(handler)),
+        )
+        assert worker.process_one() is True
+        finish_db.expire_all()
+        release = finish_db.get(Release, release_id)
+        events = list(
+            finish_db.scalars(
+                select(OutboxEvent)
+                .where(OutboxEvent.aggregate_id == release_id)
+                .order_by(OutboxEvent.created_at.asc())
+            ).all()
+        )
+        assert release.status == "succeeded"
+        assert events[0].status == "superseded"
+        assert events[1].status == "completed"
+        observed = finish_db.get(
+            ObservedDeployment, (release.org_id, release.site_id, release.environment)
+        )
+        assert observed is not None
+        assert observed.release_id == release_id
+    finally:
+        finish_db.close()
+
+
+def test_claimed_retry_supersedes_and_fences_in_flight_worker(
+    prepared_database, seeded_db
+):
+    from app.db import engine
+    from app.integrations.release_delivery import ReleaseAcknowledgement
+
+    SessionFactory = sessionmaker(
+        bind=engine, autoflush=False, autocommit=False, future=True
+    )
+    setup = SessionFactory()
+    try:
+        release = _create_queued_release(setup, seeded_db)
+        release_id = release.id
+        checksum = release.manifest_checksum
+    finally:
+        setup.close()
+
+    worker_db = SessionFactory()
+    try:
+        settings = _worker_settings()
+        worker = ReleaseWorker(
+            worker_db,
+            settings,
+            ReleaseDeliveryClient(
+                settings, transport=_success_transport_by_id(worker_db, release_id)
+            ),
+        )
+        claimed = worker.claim_next()
+        assert claimed is not None
+        event_a, release_a, attempt_a, _ = claimed
+        old_event_id = event_a.id
+        old_attempt_id = attempt_a.id
+        assert event_a.status == "claimed"
+        assert release_a.status == "delivering"
+    finally:
+        worker_db.close()
+
+    retry_db = SessionFactory()
+    try:
+        release_row = retry_db.get(Release, release_id)
+        release_row.status = "unknown"
+        retry_db.commit()
+        service = SitesService(retry_db)
+        retried, _ = service.retry_release(
+            org_id="wcb",
+            site_key="worldcashbox",
+            actor_sub="admin-retry",
+            release_id=release_id,
+            request_id="retry-claimed",
+        )
+        assert retried.status == "queued"
+    finally:
+        retry_db.close()
+
+    verify = SessionFactory()
+    try:
+        old_event = verify.get(OutboxEvent, old_event_id)
+        old_attempt = verify.get(DeliveryAttempt, old_attempt_id)
+        assert old_event.status == "superseded"
+        assert old_event.claimed_at is None
+        assert old_event.lease_expires_at is None
+        assert old_event.completed_at is not None
+        assert old_attempt.status == "unknown"
+        assert old_attempt.error_code == "manual_retry_superseded"
+        active = list(
+            verify.scalars(
+                select(OutboxEvent).where(
+                    OutboxEvent.aggregate_id == release_id,
+                    OutboxEvent.status.in_(("pending", "claimed")),
+                )
+            ).all()
+        )
+        assert len(active) == 1
+        assert active[0].delivery_key == release_delivery_key(release_id, 2)
+    finally:
+        verify.close()
+
+    late_db = SessionFactory()
+    try:
+        settings = _worker_settings()
+        worker = ReleaseWorker(
+            late_db,
+            settings,
+            ReleaseDeliveryClient(
+                settings, transport=_success_transport_by_id(late_db, release_id)
+            ),
+        )
+        event_a = late_db.get(OutboxEvent, old_event_id)
+        release_a = late_db.get(Release, release_id)
+        attempt_a = late_db.get(DeliveryAttempt, old_attempt_id)
+        # Restore attempt to delivering to simulate a still in-flight worker.
+        attempt_a.status = "delivering"
+        attempt_a.error_code = None
+        attempt_a.finished_at = None
+        late_db.commit()
+        worker._mark_success(
+            event_a,
+            release_a,
+            attempt_a,
+            ReleaseAcknowledgement(
+                release_id=release_id,
+                manifest_checksum=checksum,
+                applied_at="2026-09-20T12:00:01Z",
+                replay=False,
+            ),
+        )
+        late_db.expire_all()
+        assert late_db.get(OutboxEvent, old_event_id).status == "superseded"
+        assert late_db.get(Release, release_id).status == "queued"
+        assert (
+            late_db.scalar(
+                select(func.count())
+                .select_from(ObservedDeployment)
+                .where(ObservedDeployment.release_id == release_id)
+            )
+            == 0
+        )
+    finally:
+        late_db.close()
+
+    finish_db = SessionFactory()
+    try:
+        settings = _worker_settings()
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "GET":
+                return httpx.Response(
+                    200, json={"release_id": None, "manifest_checksum": None}
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "release_id": str(release_id),
+                    "manifest_checksum": checksum,
+                    "applied_at": "2026-09-20T12:00:01Z",
+                    "replay": False,
+                },
+            )
+
+        worker = ReleaseWorker(
+            finish_db,
+            settings,
+            ReleaseDeliveryClient(settings, transport=httpx.MockTransport(handler)),
+        )
+        assert worker.process_one() is True
+        finish_db.expire_all()
+        events = list(
+            finish_db.scalars(
+                select(OutboxEvent)
+                .where(OutboxEvent.aggregate_id == release_id)
+                .order_by(OutboxEvent.created_at.asc())
+            ).all()
+        )
+        assert finish_db.get(Release, release_id).status == "succeeded"
+        assert events[0].status == "superseded"
+        assert events[1].status == "completed"
+    finally:
+        finish_db.close()
+
+
+def test_partial_unique_index_rejects_two_active_outbox_events(
+    prepared_database, seeded_db
+):
+    from app.db import engine
+    from sqlalchemy.exc import IntegrityError
+
+    SessionFactory = sessionmaker(
+        bind=engine, autoflush=False, autocommit=False, future=True
+    )
+    db = SessionFactory()
+    try:
+        release = _create_queued_release(db, seeded_db)
+        first = _outbox_for(db, release.id)
+        assert first.status == "pending"
+        second = OutboxEvent(
+            id=uuid.uuid4(),
+            org_id=release.org_id,
+            topic=first.topic,
+            aggregate_id=release.id,
+            delivery_key=release_delivery_key(release.id, 99),
+            payload={"generation": 99},
+            status="pending",
+            attempts=0,
+            available_at=datetime.now(timezone.utc),
+        )
+        db.add(second)
+        with pytest.raises(IntegrityError):
+            db.commit()
+        db.rollback()
+    finally:
+        db.close()
 
 
 def test_manager_cannot_retry_and_cross_org_hidden(client, db_session, seeded_db):

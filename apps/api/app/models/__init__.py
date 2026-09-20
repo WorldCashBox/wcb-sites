@@ -271,7 +271,7 @@ class AuditEvent(Base):
 
 
 RELEASE_STATUSES = ("queued", "delivering", "succeeded", "failed", "unknown")
-OUTBOX_STATUSES = ("pending", "claimed", "completed", "failed")
+OUTBOX_STATUSES = ("pending", "claimed", "completed", "failed", "superseded")
 DELIVERY_ATTEMPT_STATUSES = ("delivering", "succeeded", "failed", "unknown")
 RELEASE_ENVIRONMENT_PRODUCTION = "production"
 OUTBOX_TOPIC_RELEASE_DELIVER = "release.deliver"
@@ -406,7 +406,7 @@ class OutboxEvent(Base):
     __tablename__ = "outbox_events"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('pending', 'claimed', 'completed', 'failed')",
+            "status IN ('pending', 'claimed', 'completed', 'failed', 'superseded')",
             name="ck_outbox_events_status",
         ),
         CheckConstraint("attempts >= 0", name="ck_outbox_events_attempts_nonneg"),
@@ -418,6 +418,14 @@ class OutboxEvent(Base):
             ondelete="CASCADE",
         ),
         Index("ix_outbox_events_available", "status", "available_at"),
+        Index(
+            "uq_outbox_events_active_org_aggregate_topic",
+            "org_id",
+            "aggregate_id",
+            "topic",
+            unique=True,
+            postgresql_where=text("status IN ('pending', 'claimed')"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

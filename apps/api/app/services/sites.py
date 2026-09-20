@@ -12,7 +12,9 @@ from sqlalchemy.orm import Session
 
 from app.checksum import payload_checksum
 from app.models import (
+    DeliveryAttempt,
     ObservedDeployment,
+    OutboxEvent,
     OUTBOX_TOPIC_RELEASE_DELIVER,
     PreviewSnapshot,
     RELEASE_ENVIRONMENT_PRODUCTION,
@@ -443,9 +445,21 @@ class SitesService:
         request_id: str,
     ) -> tuple[Release, ReleaseItem]:
         site = self._require_release_site(org_id, site_key)
-        locked_site = self.sites.lock_by_id(org_id, site.id)
-        if locked_site is None:
-            raise ServiceError(404, "site_not_found", f"Site '{site_key}' not found")
+
+        # Lock order must match the worker: active outbox event(s) -> release.
+        active_events = list(
+            self.db.scalars(
+                select(OutboxEvent)
+                .where(
+                    OutboxEvent.org_id == org_id,
+                    OutboxEvent.aggregate_id == release_id,
+                    OutboxEvent.topic == OUTBOX_TOPIC_RELEASE_DELIVER,
+                    OutboxEvent.status.in_(("pending", "claimed")),
+                )
+                .order_by(OutboxEvent.id.asc())
+                .with_for_update()
+            ).all()
+        )
 
         release = self.db.scalars(
             select(Release)
@@ -468,6 +482,28 @@ class SitesService:
         item = self.release_items.get_for_release(org_id, release.id)
         if item is None:
             raise ServiceError(404, "release_not_found", "Release not found")
+
+        now = datetime.now(timezone.utc)
+        for event in active_events:
+            if event.status == "claimed":
+                delivering = list(
+                    self.db.scalars(
+                        select(DeliveryAttempt)
+                        .where(
+                            DeliveryAttempt.outbox_event_id == event.id,
+                            DeliveryAttempt.status == "delivering",
+                        )
+                        .with_for_update()
+                    ).all()
+                )
+                for attempt in delivering:
+                    attempt.status = "unknown"
+                    attempt.error_code = "manual_retry_superseded"
+                    attempt.finished_at = now
+            event.status = "superseded"
+            event.completed_at = now
+            event.claimed_at = None
+            event.lease_expires_at = None
 
         generation = count_outbox_generations(self.db, org_id, release.id) + 1
         delivery_key = release_delivery_key(release.id, generation)
