@@ -37,7 +37,8 @@ PREVIEW_SECRET = "preview-secret-value-with-32b-min!!"
 
 class FakeClock:
     def __init__(self, start: datetime | None = None) -> None:
-        self.now = start or datetime(2026, 9, 20, 12, 0, tzinfo=timezone.utc)
+        # Stay ahead of PostgreSQL server now() used for OutboxEvent.available_at.
+        self.now = start or (datetime.now(timezone.utc) + timedelta(minutes=5))
 
     def __call__(self) -> datetime:
         return self.now
