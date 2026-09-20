@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 import os
 import re
 import signal
@@ -97,16 +96,21 @@ def test_worker_accepts_valid_configuration():
     _settings().validate_worker_configuration()
 
 
-def test_main_exits_nonzero_on_invalid_worker_config(monkeypatch, caplog):
+def test_main_exits_nonzero_on_invalid_worker_config(monkeypatch):
     monkeypatch.setattr(
         worker_mod,
         "get_settings",
         lambda: _settings(release_delivery_secret=""),
     )
-    with caplog.at_level(logging.ERROR):
-        assert worker_mod.main([]) == 1
-    assert "worker startup refused" in caplog.text
-    assert RELEASE_SECRET not in caplog.text
+    logged: list[str] = []
+
+    def capture_error(msg, *args, **kwargs):  # noqa: ANN001
+        logged.append(msg % args if args else str(msg))
+
+    monkeypatch.setattr(worker_mod.logger, "error", capture_error)
+    assert worker_mod.main([]) == 1
+    assert any("worker startup refused" in line for line in logged)
+    assert all(RELEASE_SECRET not in line for line in logged)
 
 
 def test_validation_errors_never_include_secret_values():
@@ -218,9 +222,10 @@ def test_run_check_does_not_mutate_tables(db_session, seeded_db):
     before_event = (
         event.status,
         event.attempts,
-        event.locked_by,
+        event.claimed_at,
         event.lease_expires_at,
         event.available_at,
+        event.completed_at,
     )
 
     settings = _settings()
@@ -267,9 +272,10 @@ def test_run_check_does_not_mutate_tables(db_session, seeded_db):
     assert (
         event.status,
         event.attempts,
-        event.locked_by,
+        event.claimed_at,
         event.lease_expires_at,
         event.available_at,
+        event.completed_at,
     ) == before_event
     release_row = db_session.get(Release, release.id)
     assert release_row is not None
@@ -387,8 +393,14 @@ def test_server_deploy_does_not_report_success_on_unhealthy_worker():
     assert "downgrade" not in script.lower()
 
 
-def test_run_check_logs_do_not_include_secrets(caplog):
+def test_run_check_logs_do_not_include_secrets(monkeypatch):
     settings = _settings()
+    logged: list[str] = []
+
+    def capture_info(msg, *args, **kwargs):  # noqa: ANN001
+        logged.append(msg % args if args else str(msg))
+
+    monkeypatch.setattr(worker_mod.logger, "info", capture_info)
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
@@ -401,18 +413,18 @@ def test_run_check_logs_do_not_include_secrets(caplog):
         )
 
     client = ReleaseDeliveryClient(settings, transport=httpx.MockTransport(handler))
-    with caplog.at_level(logging.INFO):
-        assert (
-            worker_mod.run_check(
-                settings,
-                delivery_client=client,
-                database_probe=lambda: True,
-            )
-            == 0
+    assert (
+        worker_mod.run_check(
+            settings,
+            delivery_client=client,
+            database_probe=lambda: True,
         )
-    assert RELEASE_SECRET not in caplog.text
-    assert PREVIEW_SECRET not in caplog.text
-    assert "worker check ok" in caplog.text
+        == 0
+    )
+    joined = "\n".join(logged)
+    assert RELEASE_SECRET not in joined
+    assert PREVIEW_SECRET not in joined
+    assert any("worker check ok" in line for line in logged)
 
 
 def test_production_env_example_documents_release_secrets():
