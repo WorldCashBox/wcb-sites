@@ -32,8 +32,8 @@ echo "==> Migrate and seed"
 "${COMPOSE[@]}" run --rm migrate
 "${COMPOSE[@]}" run --rm --no-deps seed
 
-echo "==> Start API and web"
-"${COMPOSE[@]}" up -d api web
+echo "==> Start API, web and worker"
+"${COMPOSE[@]}" up -d api web worker
 
 echo "==> Wait for readiness"
 for _ in $(seq 1 60); do
@@ -51,6 +51,25 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 curl --fail --silent "http://127.0.0.1:${SITES_WEB_PORT:-3051}/" >/dev/null
+
+echo "==> Wait for worker healthy"
+worker_healthy=0
+for _ in $(seq 1 90); do
+  cid="$("${COMPOSE[@]}" ps -q worker 2>/dev/null || true)"
+  if [[ -n "${cid}" ]]; then
+    status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}starting{{end}}' "${cid}" 2>/dev/null || true)"
+    if [[ "${status}" == "healthy" ]]; then
+      worker_healthy=1
+      break
+    fi
+  fi
+  sleep 2
+done
+if [[ "${worker_healthy}" -ne 1 ]]; then
+  echo "Worker did not become healthy; refusing to mark deploy successful" >&2
+  "${COMPOSE[@]}" ps worker >&2 || true
+  exit 1
+fi
 
 echo "==> Refresh reverse proxy"
 bash "$APP_DIR/scripts/refresh_billing_nginx_sites.sh"

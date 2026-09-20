@@ -121,6 +121,13 @@ transaction. A failure commits none of them.
    schedules the next retry.
 8. Stale leases are reclaimable. Redis loss cannot lose a queued operation.
 
+Production topology: one `worker` container (immutable API image,
+`python -m app.worker`) on compose networks `edge` + `data`, no published ports.
+Readiness is `python -m app.worker --check` (config + DB + receiver status,
+non-mutating). Do not hand-delete outbox rows. Public renderer stays dark.
+Emergency pause stops only the worker service. Starting the worker does not
+authorize receiver storage cleanup.
+
 ## Manual retry outbox history
 
 `POST /api/v1/sites/{site_key}/releases/{release_id}/retry` is allowed only for
@@ -202,7 +209,12 @@ are not collapsed into a generic success message.
    public renderer does not read them.
 5. Capture legacy JSON hashes, run ten releases/replays plus rollback, then
    compare hashes and public HTML/SEO.
-6. Deploy CMS worker/API/UI only after the dark receiver drill passes.
+6. Deploy CMS API/UI and the production outbox **worker** only after the dark
+   receiver drill passes. Worker startup is fail-closed on release secrets and
+   origin; `python -m app.worker --check` must pass against DB + receiver.
+   Starting the worker is not permission to clean receiver storage. Public
+   renderer remains dark. Emergency pause = stop only the `worker` service.
+   Never manually delete outbox rows.
 
 Slice 05 adds provider-neutral media and migrates promotions/media. Slice 06
 is the first controlled public `site_settings@1` + `page.home@1` canary.
