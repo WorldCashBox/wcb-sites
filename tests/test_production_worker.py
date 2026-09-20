@@ -25,7 +25,6 @@ from tests.conftest import TEST_DB_URL
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_SECRET = "release-secret-value-with-32b-min!!"
 PREVIEW_SECRET = "preview-secret-value-with-32b-min!!"
-OTHER_SECRET = "other-secret-value-with-32b-min!!!!"
 
 
 def _settings(**overrides) -> Settings:
