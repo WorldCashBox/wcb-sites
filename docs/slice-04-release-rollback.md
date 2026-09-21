@@ -208,7 +208,10 @@ are not collapsed into a generic success message.
 4. Deploy receiver dark: it may stage/activate external snapshots, but the
    public renderer does not read them.
 5. Capture legacy JSON hashes, run ten releases/replays plus rollback, then
-   compare hashes and public HTML/SEO.
+   compare hashes and public HTML/SEO. Operator runbook and helper script:
+   [`slice-04-dark-receiver-drill.md`](./slice-04-dark-receiver-drill.md) and
+   [`../scripts/slice04_dark_receiver_drill.sh`](../scripts/slice04_dark_receiver_drill.sh)
+   (`CONFIRM=0` dry-run by default; live HTTP requires explicit `CONFIRM=1`).
 6. Deploy CMS API/UI and the production outbox **worker** only after the dark
    receiver drill passes. Worker startup is fail-closed on release secrets and
    origin; `python -m app.worker --check` must pass against DB + receiver.

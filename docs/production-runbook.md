@@ -86,6 +86,15 @@ a release. Prefer retry API or lease expiry.
 7. Run `scripts/refresh_billing_nginx_sites.sh` again; it switches atomically to the TLS block.
 8. Grant module `sites` to the intended Office admin, sign in again, and call `POST /backend/api/v1/registry/reconcile`.
 
+## Dark receiver drill (before enabling worker delivery)
+
+Before treating production worker delivery as proven, run the Slice 04 dark
+receiver drill against the site receiver (legacy JSON hashes, ten
+receive/replay cycles, rollback, homepage HTML/SEO unchanged). See
+[`slice-04-dark-receiver-drill.md`](./slice-04-dark-receiver-drill.md) and
+`scripts/slice04_dark_receiver_drill.sh`. Default is dry-run; live mutations
+require `CONFIRM=1`. Do not delete receiver storage as cleanup.
+
 ## Smoke checks
 
 ```bash
