@@ -57,16 +57,19 @@ Stop immediately and do not continue to Sites worker deploy if any of:
    # Dry-run: prints planned POSTs, no network
    ./scripts/slice04_dark_receiver_drill.sh receive-cycle
 
-   # Live (explicit):
+   # Live (explicit). START_RELEASE_NUMBER must be greater than the active
+   # receiver release_number (read from storage active.json → snapshot):
    CONFIRM=1 \
      RECEIVER_ORIGIN=https://worldcashbox.ru \
+     START_RELEASE_NUMBER=<active+1> \
      CMS_RELEASE_DELIVERY_SECRET='…' \
      ./scripts/slice04_dark_receiver_drill.sh receive-cycle
    ```
 
-   Cycle: create release N, POST once (expect 201), POST identical body
-   (expect 200 replay), then continue N=1..10. After cycle 10, POST a body with
-   the same `release_id` but altered checksum bytes (expect 409).
+   Cycle: create releases `START..START+9`, each POST once (expect 201) then
+   identical replay (expect 200). After the cycle, POST the first release body
+   again with different JSON bytes but the same validated envelope (expect 409
+   `release_replay_conflict`).
 
 3. **Rollback envelope**: POST a new release whose snapshot equals release #1
    (different `release_id` / `release_number`). Expect 201 then identical
@@ -82,7 +85,10 @@ Stop immediately and do not continue to Sites worker deploy if any of:
    ```
 
    Also fetch homepage HTML before/after (or use saved fixtures) and confirm
-   `<title>`, canonical, and hero copy are unchanged.
+   `<title>`, canonical, description and hero copy are unchanged. Byte-identical
+   HTML is not required: the public home may regenerate decorative particle
+   positions (`left`/`top` on floating dots) per request. Abort if CMS drill
+   tokens (for example `Drill`) appear in public HTML.
 
 5. **Record result** in the deploy ticket: baseline path, digest equality,
    HTTP status matrix, homepage unchanged, operator, timestamp.

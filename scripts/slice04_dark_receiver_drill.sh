@@ -18,6 +18,7 @@ RECEIVER_ORIGIN="${RECEIVER_ORIGIN:-}"
 CMS_RELEASE_DELIVERY_SECRET="${CMS_RELEASE_DELIVERY_SECRET:-}"
 OUT_DIR="${OUT_DIR:-/tmp}"
 RELEASE_COUNT="${RELEASE_COUNT:-10}"
+START_RELEASE_NUMBER="${START_RELEASE_NUMBER:-1}"
 
 cmd="${1:-}"
 
@@ -178,10 +179,8 @@ base = {
     "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
 }
 if mode == "changed":
-    # Same release_id, deliberately wrong checksum → expect HTTP 409.
-    base["manifest_checksum"] = "sha256:" + ("0" * 64)
-else:
-    base["manifest_checksum"] = checksum(base)
+    raise SystemExit("changed mode is unused; pretty-print the stored body instead")
+base["manifest_checksum"] = checksum(base)
 sys.stdout.write(json.dumps(base, ensure_ascii=False, separators=(",", ":")))
 PY
 }
@@ -243,35 +242,50 @@ receive_cycle() {
   require_cmd curl
   require_cmd uuidgen || true
   local work first_id first_body i body_file release_id
+  local start end rollback_number num
+  start="$START_RELEASE_NUMBER"
+  [[ "$start" =~ ^[1-9][0-9]*$ ]] || die "START_RELEASE_NUMBER must be a positive integer"
+  [[ "$RELEASE_COUNT" =~ ^[1-9][0-9]*$ ]] || die "RELEASE_COUNT must be a positive integer"
+  end=$((start + RELEASE_COUNT - 1))
+  rollback_number=$((end + 1))
   work="$(mktemp -d "${OUT_DIR}/slice04-drill-XXXXXX")"
   echo "WORK_DIR=${work}"
+  echo "RELEASE_NUMBERS=${start}..${end} rollback=${rollback_number}"
   if [[ "$CONFIRM" != "1" ]]; then
     echo "CONFIRM!=1 — dry-run only (no HTTP). Re-run with CONFIRM=1 to mutate receiver."
   fi
 
   first_id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
-  first_body="${work}/release-1.json"
-  canonical_python normal 1 "$first_id" >"$first_body"
-  post_receive "$first_body" "release-1-first" 201
-  post_receive "$first_body" "release-1-replay" 200
+  first_body="${work}/release-${start}.json"
+  canonical_python normal "$start" "$first_id" >"$first_body"
+  post_receive "$first_body" "release-${start}-first" 201
+  post_receive "$first_body" "release-${start}-replay" 200
 
-  for i in $(seq 2 "$RELEASE_COUNT"); do
-    release_id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
-    body_file="${work}/release-${i}.json"
-    canonical_python normal "$i" "$release_id" >"$body_file"
-    post_receive "$body_file" "release-${i}-first" 201
-    post_receive "$body_file" "release-${i}-replay" 200
-  done
+  if [[ "$RELEASE_COUNT" -gt 1 ]]; then
+    for num in $(seq $((start + 1)) "$end"); do
+      release_id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+      body_file="${work}/release-${num}.json"
+      canonical_python normal "$num" "$release_id" >"$body_file"
+      post_receive "$body_file" "release-${num}-first" 201
+      post_receive "$body_file" "release-${num}-replay" 200
+    done
+  fi
 
-  # Changed replay of release 1 id → 409
-  body_file="${work}/release-1-changed.json"
-  canonical_python changed 1 "$first_id" >"$body_file"
-  post_receive "$body_file" "release-1-changed" 409
+  # Changed replay of first release: same validated envelope, different JSON bytes.
+  body_file="${work}/release-${start}-changed.json"
+  python3 - "$first_body" "$body_file" <<'PY'
+import json, sys
+src, dst = sys.argv[1], sys.argv[2]
+obj = json.loads(open(src, "r", encoding="utf-8").read())
+open(dst, "w", encoding="utf-8").write(json.dumps(obj, ensure_ascii=False, indent=2))
+PY
+  post_receive "$body_file" "release-${start}-changed" 409
 
-  # Rollback-style new release re-applying snapshot #1 (new id/number)
+  # Rollback-style new release re-applying first snapshot (new id/number)
   release_id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
   body_file="${work}/rollback.json"
-  canonical_python normal $((RELEASE_COUNT + 1)) "$release_id" >"$body_file"
+  # Reuse first snapshot payload identity via new envelope number/id
+  canonical_python normal "$rollback_number" "$release_id" >"$body_file"
   post_receive "$body_file" "rollback-first" 201
   post_receive "$body_file" "rollback-replay" 200
 
@@ -313,6 +327,7 @@ Env:
   CONFIRM=1                  Enable live HTTP / homepage fetch (default 0)
   OUT_DIR                    Temp/output directory (default /tmp)
   RELEASE_COUNT              Number of distinct releases (default 10)
+  START_RELEASE_NUMBER       First release_number (default 1; use active+1 on prod)
   HOMEPAGE_URL               Override for homepage-hash
 EOF
     exit 1
