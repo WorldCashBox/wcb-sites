@@ -20,11 +20,15 @@ the preview secret, an unsafe `RELEASE_SITE_ORIGIN`, or a lease shorter than
 `ceil(2 * RELEASE_DELIVERY_TIMEOUT_SECONDS) + 5` refuse startup with a non-zero
 exit before any polling loop. Secrets are never logged.
 
+`RELEASE_DELIVERY_SECRET` is required in `compose.production.yml`
+(`${RELEASE_DELIVERY_SECRET:?set RELEASE_DELIVERY_SECRET}`); compose config fails
+closed when it is unset or empty.
+
 Non-mutating probe:
 
 ```bash
 docker compose --env-file /etc/wcb/sites.env -f /opt/wcb-sites/compose.production.yml \
-  exec -T worker python -m app.worker --check
+  run --rm --no-deps worker python -m app.worker --check
 ```
 
 `--check` validates runtime config, runs `SELECT 1` against PostgreSQL, and calls
@@ -32,7 +36,9 @@ docker compose --env-file /etc/wcb/sites.env -f /opt/wcb-sites/compose.productio
 and does not mutate `releases`, `outbox_events`, `delivery_attempts`,
 `observed_deployments`, or audit tables. Exit `0` only when DB and receiver are
 ready. Docker healthcheck uses the same command; the worker is healthy only when
-both DB and receiver answer.
+both DB and receiver answer. Healthcheck timing covers the full allowed
+`RELEASE_DELIVERY_TIMEOUT_SECONDS` range (max 60s): probe timeout 75s, interval 90s,
+start_period 90s.
 
 Logs:
 
@@ -43,7 +49,7 @@ docker compose --env-file /etc/wcb/sites.env -f /opt/wcb-sites/compose.productio
 
 ## Safe stop and restart
 
-Graceful stop finishes the in-flight iteration (`stop_grace_period: 45s`):
+Graceful stop finishes the in-flight iteration (`stop_grace_period: 135s`):
 
 ```bash
 docker compose --env-file /etc/wcb/sites.env -f /opt/wcb-sites/compose.production.yml \
@@ -96,7 +102,7 @@ Worker `--check` must exit `0`.
 
 ## Routine deploy
 
-Push to `main`. GitHub Actions synchronizes the checkout without secrets, builds immutable commit-tagged images, runs Alembic and the idempotent seed, starts API/web/worker, waits for API, web, and **healthy worker**, and reloads billing-nginx only after `nginx -t` succeeds. Deploy exits non-zero and does not print `Done` if the worker is unhealthy. It never drops the database/volume/outbox, never auto-downgrades Alembic, and never runs a global Docker prune.
+Push to `main`. GitHub Actions synchronizes the checkout without secrets, builds immutable commit-tagged images, runs Alembic and the idempotent seed, runs a one-shot worker preflight (`python -m app.worker --check`) before `up -d`, starts API/web/worker only after preflight succeeds, waits for API, web, and **healthy worker**, stops the worker (and exits non-zero without printing `Done`) if it stays unhealthy, and reloads billing-nginx only after `nginx -t` succeeds. Deploy exits non-zero and does not print `Done` if preflight fails or the worker is unhealthy. It never drops the database/volume/outbox, never auto-downgrades Alembic, and never runs a global Docker prune.
 
 Required repository secrets: `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`.
 

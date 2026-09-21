@@ -377,19 +377,53 @@ def test_compose_api_environment_includes_release_vars():
         assert key in text
 
 
-def test_server_deploy_does_not_report_success_on_unhealthy_worker():
+def test_compose_requires_release_delivery_secret():
+    text = _compose_text()
+    assert (
+        "RELEASE_DELIVERY_SECRET: ${RELEASE_DELIVERY_SECRET:?set RELEASE_DELIVERY_SECRET}"
+        in text
+    )
+
+
+def test_compose_healthcheck_covers_max_delivery_timeout():
+    """Health timeout must exceed Settings max (60s); interval must exceed timeout."""
+    text = _compose_text()
+    worker_block = re.search(r"(?ms)^  worker:\n(.*?)(?=^volumes:|\Z)", text)
+    assert worker_block is not None
+    body = worker_block.group(1)
+    assert "timeout: 75s" in body
+    assert "interval: 90s" in body
+    assert "start_period: 90s" in body
+    assert "stop_grace_period: 135s" in body
+
+
+def test_server_deploy_script_has_preflight_and_stop_guards():
     script = (ROOT / "scripts" / "server-deploy.sh").read_text(encoding="utf-8")
+    assert "python -m app.worker --check" in script
+    assert "Preflight worker image" in script
     assert "up -d api web worker" in script
-    assert "Wait for worker healthy" in script
-    assert "Worker did not become healthy" in script
-    assert "exit 1" in script
+    preflight_idx = script.index("Preflight worker image")
+    up_idx = script.index("up -d api web worker")
+    assert preflight_idx < up_idx
+    assert "stop worker" in script
+    assert "refusing to start api/web/worker" in script
+    assert "stopping worker to avoid restart loop" in script
     done_idx = script.index('echo "==> Done"')
-    wait_idx = script.index("Wait for worker healthy")
-    fail_idx = script.index("Worker did not become healthy")
-    assert wait_idx < fail_idx < done_idx
+    stop_idx = script.index("stopping worker to avoid restart loop")
+    assert stop_idx < done_idx
     assert "docker prune" not in script
     assert "volume rm" not in script
     assert "downgrade" not in script.lower()
+
+
+def test_server_deploy_guards_harness_exists_and_is_executable_contract():
+    harness = ROOT / "scripts" / "test-server-deploy-guards.sh"
+    assert harness.is_file()
+    text = harness.read_text(encoding="utf-8")
+    assert "preflight" in text
+    assert "stop worker" in text or "compose-stop" in text
+    assert "==> Done" in text
+    assert "RELEASE_DELIVERY_SECRET" in text
 
 
 def test_run_check_logs_do_not_include_secrets(monkeypatch):

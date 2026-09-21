@@ -17,7 +17,7 @@ x-api-environment: &api-environment
   PREVIEW_DELIVERY_SECRET: ${PREVIEW_DELIVERY_SECRET:-}
   PREVIEW_DELIVERY_TIMEOUT_SECONDS: ${PREVIEW_DELIVERY_TIMEOUT_SECONDS:-5}
   RELEASE_SITE_ORIGIN: ${RELEASE_SITE_ORIGIN:-https://worldcashbox.ru}
-  RELEASE_DELIVERY_SECRET: ${RELEASE_DELIVERY_SECRET:-}
+  RELEASE_DELIVERY_SECRET: ${RELEASE_DELIVERY_SECRET:?set RELEASE_DELIVERY_SECRET}
   RELEASE_DELIVERY_TIMEOUT_SECONDS: ${RELEASE_DELIVERY_TIMEOUT_SECONDS:-10}
   RELEASE_WORKER_LEASE_SECONDS: ${RELEASE_WORKER_LEASE_SECONDS:-60}
   RELEASE_WORKER_POLL_SECONDS: ${RELEASE_WORKER_POLL_SECONDS:-2}
@@ -157,16 +157,16 @@ services:
     security_opt:
       - no-new-privileges:true
     init: true
-    # Covers in-flight reconciliation GET + delivery POST plus cleanup.
-    stop_grace_period: 45s
-    # interval > timeout so probes do not overlap; timeout covers DB + receiver GET
-    # at RELEASE_DELIVERY_TIMEOUT_SECONDS=10 (default).
+    # Covers in-flight reconciliation GET + delivery POST at max timeout (60s) plus cleanup.
+    stop_grace_period: 135s
+    # Align with Settings.release_delivery_timeout_seconds max (le=60):
+    # health timeout > max HTTP timeout; interval > health timeout so probes never overlap.
     healthcheck:
       test: ["CMD", "python", "-m", "app.worker", "--check"]
-      interval: 45s
-      timeout: 25s
+      interval: 90s
+      timeout: 75s
       retries: 3
-      start_period: 40s
+      start_period: 90s
     networks:
       - edge
       - data
