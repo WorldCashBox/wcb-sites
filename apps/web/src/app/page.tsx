@@ -15,6 +15,7 @@ import {
 } from '@/lib/api'
 import { Field, PageShell, StatusBanner } from '@/components/ui'
 import { HeroEditor } from '@/components/hero-editor'
+import { PromotionsEditor } from '@/components/promotions-editor'
 import { ReleasePanel } from '@/components/release-panel'
 
 type UiState =
@@ -326,6 +327,7 @@ export default function HomePage() {
         </form>
       )}
       <HeroEditor />
+      <PromotionsEditor />
       <ReleasePanel />
     </PageShell>
   )

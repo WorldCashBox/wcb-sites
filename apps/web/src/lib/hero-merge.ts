@@ -10,6 +10,20 @@ export type HeroPayload = {
     primary_cta_label: string
     secondary_cta_label: string
     benefits: Array<{ key: BenefitKey; text: string }>
+    media?: {
+      left: {
+        asset_id: string
+        version_id: string
+        variant: string
+        alt: string
+      } | null
+      right: {
+        asset_id: string
+        version_id: string
+        variant: string
+        alt: string
+      } | null
+    }
   }
 }
 
@@ -41,6 +55,7 @@ export function changedHeroFields(local: HeroPayload, server: HeroPayload): Hero
 
 export function mergeHeroDraft(server: HeroPayload, local: HeroPayload, choices: MergeChoices): HeroPayload {
   const merged = structuredClone(server)
+  if (local.hero.media) merged.hero.media = structuredClone(local.hero.media)
   for (const path of HERO_FIELD_PATHS) {
     if (choices[path] !== 'local') continue
     const value = heroFieldValue(local, path)

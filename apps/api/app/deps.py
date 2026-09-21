@@ -9,6 +9,7 @@ from app.config import Settings, get_settings
 from app.db import get_db
 from app.integrations.office_registry import OfficeRegistryClient
 from app.integrations.preview_delivery import PreviewDeliveryClient
+from app.integrations.media_storage import MediaStorage, S3MediaStorage
 from app.security import (
     AuthError,
     Permission,
@@ -17,6 +18,7 @@ from app.security import (
     extract_access_token,
 )
 from app.services.sites import SitesService
+from app.services.media import MediaService
 
 
 def settings_dep() -> Settings:
@@ -99,8 +101,11 @@ def require_admin(principal: Principal = Depends(current_principal)) -> Principa
     return principal
 
 
-def sites_service(db: Session = Depends(db_dep)) -> SitesService:
-    return SitesService(db)
+def sites_service(
+    db: Session = Depends(db_dep),
+    settings: Settings = Depends(settings_dep),
+) -> SitesService:
+    return SitesService(db, settings)
 
 
 def office_registry_client(
@@ -113,3 +118,15 @@ def preview_delivery_client(
     settings: Settings = Depends(settings_dep),
 ) -> PreviewDeliveryClient:
     return PreviewDeliveryClient(settings)
+
+
+def media_storage(settings: Settings = Depends(settings_dep)) -> MediaStorage:
+    return S3MediaStorage(settings)
+
+
+def media_service(
+    db: Session = Depends(db_dep),
+    storage: MediaStorage = Depends(media_storage),
+    settings: Settings = Depends(settings_dep),
+) -> MediaService:
+    return MediaService(db, storage, settings)

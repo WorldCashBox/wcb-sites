@@ -80,7 +80,8 @@ def _truncate_tenant_tables(session) -> None:
     )
     session.execute(
         text(
-            "TRUNCATE delivery_attempts, observed_deployments, outbox_events, release_items, releases, "
+            "TRUNCATE media_upload_sessions, media_variants, media_versions, media_assets, "
+            "delivery_attempts, observed_deployments, outbox_events, release_items, releases, "
             "preview_snapshots, audit_events, revisions, entries, content_types, site_refs "
             "RESTART IDENTITY CASCADE"
         )
@@ -102,6 +103,7 @@ def prepared_database():
     os.environ["OFFICE_JWT_ISSUER"] = JWT_ISSUER
     os.environ["OFFICE_JWT_AUDIENCE"] = JWT_AUDIENCE
     os.environ["CORS_ORIGINS"] = "http://localhost:3010"
+    os.environ["MEDIA_PUBLIC_BASE_URL"] = "https://media.test"
     os.environ["SITES_TEST_ALLOW_DESTRUCTIVE_RESET"] = "1"
 
     _ensure_test_database()

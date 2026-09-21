@@ -24,6 +24,23 @@ exit before any polling loop. Secrets are never logged.
 (`${RELEASE_DELIVERY_SECRET:?set RELEASE_DELIVERY_SECRET}`); compose config fails
 closed when it is unset or empty.
 
+## Slice 05 media configuration
+
+The API alone receives `MEDIA_S3_ACCESS_KEY_ID` and
+`MEDIA_S3_SECRET_ACCESS_KEY`; the worker, web, migrate and seed containers do
+not. Configure the S3-compatible endpoint, region, bucket and HTTPS
+`MEDIA_PUBLIC_BASE_URL` in `/etc/wcb/sites.env` before deploying Slice 05.
+The bucket policy must keep `originals/` private and expose only immutable
+`variants/` objects through the public base URL. Compose fails closed when
+required media settings are absent.
+
+Before the first import, create a dated PostgreSQL backup plus a source hash
+inventory and verify both. A backup stored only on this VPS does not survive
+loss of the host disk; copy the rollback artifact to independent storage.
+Run `scripts/import_legacy_site.py --dry-run` first and keep its report outside
+the public site checkout. A missing referenced source image is a hard blocker,
+not permission to silently omit the promotion.
+
 Non-mutating probe:
 
 ```bash
@@ -79,7 +96,7 @@ a release. Prefer retry API or lease expiry.
 
 1. Create DNS `A sites.worldcashbox.ru -> 155.212.132.213`.
 2. Run `scripts/bootstrap_server_env.sh` once. It creates `/etc/wcb/sites.env` with mode `600`, a generated PostgreSQL password, and the existing server-local Office `OFFICE_JWT_SECRET`; it refuses to overwrite an existing file.
-3. Add distinct server-only `RELEASE_DELIVERY_SECRET` (≥32 chars, not equal to `PREVIEW_DELIVERY_SECRET`) before enabling the worker.
+3. Add distinct server-only `RELEASE_DELIVERY_SECRET` (≥32 chars, not equal to `PREVIEW_DELIVERY_SECRET`) and the Slice 05 media settings before enabling the worker/API.
 4. Sync the repository to `/opt/wcb-sites` and run `scripts/server-deploy.sh`.
 5. The first run installs an HTTP-only ACME bootstrap block when no certificate exists.
 6. Issue the certificate with the shared certbot webroot `/var/www/certbot`.

@@ -141,8 +141,13 @@ def load_site_settings_schema() -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def load_page_home_schema() -> dict[str, Any]:
-    path = MANIFEST_DIR / "worldcashbox" / "page_home_v1.json"
+def load_page_home_schema(schema_version: int = 1) -> dict[str, Any]:
+    path = MANIFEST_DIR / "worldcashbox" / f"page_home_v{schema_version}.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def load_promotion_schema() -> dict[str, Any]:
+    path = MANIFEST_DIR / "worldcashbox" / "promotion_v1.json"
     return json.loads(path.read_text(encoding="utf-8"))
 
 

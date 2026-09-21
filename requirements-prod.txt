@@ -8,3 +8,5 @@ pydantic-settings==2.8.1
 PyJWT==2.10.1
 jsonschema==4.23.0
 httpx==0.28.1
+boto3==1.40.35
+Pillow==11.3.0

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sites.worldcashbox.local/schemas/worldcashbox/promotion@1",
+  "title": "promotion@1",
+  "x-wcb-renderer-contract": "worldcashbox@2",
+  "$defs": {
+    "mediaRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["asset_id", "version_id", "variant", "alt"],
+      "properties": {
+        "asset_id": {"type": "string", "format": "uuid"},
+        "version_id": {"type": "string", "format": "uuid"},
+        "variant": {"type": "string", "minLength": 1, "maxLength": 64},
+        "alt": {"type": "string", "minLength": 1, "maxLength": 240}
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "title", "description", "date", "validUntil", "badge", "image", "productName", "order", "media"],
+  "properties": {
+    "id": {"type": "integer", "minimum": 1},
+    "title": {"type": "string", "minLength": 1, "maxLength": 300},
+    "description": {"type": "string", "minLength": 1, "maxLength": 10000},
+    "date": {"type": "string", "format": "date-time"},
+    "validUntil": {"type": "string", "format": "date-time"},
+    "badge": {"type": "string", "minLength": 1, "maxLength": 160},
+    "image": {"type": "string", "minLength": 1, "maxLength": 1024},
+    "productName": {"type": "string", "maxLength": 300},
+    "order": {"type": "integer", "minimum": 0},
+    "media": {"$ref": "#/$defs/mediaRef"}
+  }
+}

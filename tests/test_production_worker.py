@@ -385,6 +385,20 @@ def test_compose_requires_release_delivery_secret():
     )
 
 
+def test_compose_requires_slice05_media_configuration():
+    text = _compose_text()
+    for key in (
+        "MEDIA_S3_ENDPOINT_URL",
+        "MEDIA_S3_BUCKET",
+        "MEDIA_S3_ACCESS_KEY_ID",
+        "MEDIA_S3_SECRET_ACCESS_KEY",
+        "MEDIA_PUBLIC_BASE_URL",
+        "RELEASE_SNAPSHOT_MAX_BYTES",
+    ):
+        assert key in text
+    assert "MEDIA_S3_SECRET_ACCESS_KEY: ${MEDIA_S3_SECRET_ACCESS_KEY:?set MEDIA_S3_SECRET_ACCESS_KEY}" in text
+
+
 def test_compose_healthcheck_covers_max_delivery_timeout():
     """Health timeout must exceed Settings max (60s); interval must exceed timeout."""
     text = _compose_text()

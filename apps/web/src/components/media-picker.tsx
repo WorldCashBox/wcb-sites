@@ -1,0 +1,183 @@
+'use client'
+
+import { ChangeEvent, useEffect, useState } from 'react'
+import { ApiError, apiFetch } from '@/lib/api'
+import { Field, StatusBanner } from '@/components/ui'
+
+export type MediaRef = {
+  asset_id: string
+  version_id: string
+  variant: string
+  alt: string
+}
+
+type Variant = {
+  name: string
+  width: number
+  height: number
+  url: string
+}
+
+type Version = {
+  id: string
+  variants: Variant[]
+}
+
+type Asset = {
+  id: string
+  title: string
+  versions: Version[]
+}
+
+type UploadIntent = {
+  session_id: string
+  asset_id: string
+  upload_url: string
+  upload_headers: Record<string, string>
+}
+
+function optionValue(assetId: string, versionId: string, variant: string) {
+  return `${assetId}:${versionId}:${variant}`
+}
+
+async function sha256(file: File): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('')
+}
+
+export function MediaPicker({
+  label,
+  value,
+  onChange,
+}: {
+  label: string
+  value: MediaRef | null
+  onChange: (value: MediaRef | null) => void
+}) {
+  const [assets, setAssets] = useState<Asset[]>([])
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+
+  async function load() {
+    const loaded = await apiFetch<Asset[]>('/api/v1/sites/worldcashbox/media')
+    setAssets(loaded)
+  }
+
+  useEffect(() => {
+    void load().catch(() => setMessage('Не удалось загрузить медиатеку.'))
+  }, [])
+
+  async function upload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file || busy) return
+    setBusy(true)
+    setMessage('Загрузка и подготовка вариантов…')
+    try {
+      const intent = await apiFetch<UploadIntent>(
+        '/api/v1/sites/worldcashbox/media/uploads',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            filename: file.name,
+            media_type: file.type,
+            byte_size: file.size,
+            sha256: await sha256(file),
+            title: file.name,
+          }),
+        },
+      )
+      const uploaded = await fetch(intent.upload_url, {
+        method: 'PUT',
+        headers: intent.upload_headers,
+        body: file,
+      })
+      if (!uploaded.ok) throw new Error(`Хранилище вернуло HTTP ${uploaded.status}`)
+      const version = await apiFetch<Version>(
+        `/api/v1/sites/worldcashbox/media/uploads/${intent.session_id}/complete`,
+        { method: 'POST' },
+      )
+      await load()
+      const variant =
+        version.variants.find((item) => item.name === 'lg') || version.variants[0]
+      if (variant) {
+        onChange({
+          asset_id: intent.asset_id,
+          version_id: version.id,
+          variant: variant.name,
+          alt: value?.alt || file.name.replace(/\.[^.]+$/, ''),
+        })
+      }
+      setMessage('Изображение загружено и выбрано.')
+    } catch (error) {
+      const err = error as Error & { body?: ApiError }
+      setMessage(err.body?.error?.message || err.message || 'Ошибка загрузки')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const selected = value
+    ? optionValue(value.asset_id, value.version_id, value.variant)
+    : ''
+
+  return (
+    <fieldset style={{ border: '1px solid #c5d0da', borderRadius: 8, marginBottom: 14 }}>
+      <legend>{label}</legend>
+      <label style={{ display: 'block', marginBottom: 10 }}>
+        Готовый вариант
+        <select
+          value={selected}
+          onChange={(event) => {
+            const [assetId, versionId, variant] = event.target.value.split(':')
+            onChange(event.target.value
+              ? {
+                  asset_id: assetId,
+                  version_id: versionId,
+                  variant,
+                  alt: value?.alt || '',
+                }
+              : null)
+          }}
+          style={{ display: 'block', width: '100%', marginTop: 4, padding: 8 }}
+        >
+          <option value="">Не выбрано</option>
+          {assets.flatMap((asset) =>
+            asset.versions.flatMap((version) =>
+              version.variants.map((variant) => (
+                <option
+                  key={optionValue(asset.id, version.id, variant.name)}
+                  value={optionValue(asset.id, version.id, variant.name)}
+                >
+                  {asset.title} · {variant.name} · {variant.width}×{variant.height}
+                </option>
+              )),
+            ),
+          )}
+        </select>
+      </label>
+      <label style={{ display: 'block', marginBottom: 10 }}>
+        Загрузить новое изображение
+        <input
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/gif"
+          disabled={busy}
+          onChange={(event) => void upload(event)}
+          style={{ display: 'block', marginTop: 4 }}
+        />
+      </label>
+      <Field
+        label="alt (обязательно)"
+        value={value?.alt || ''}
+        onChange={(alt) => value && onChange({ ...value, alt })}
+      />
+      {message && (
+        <StatusBanner tone={message.includes('ошиб') ? 'error' : 'info'}>
+          {message}
+        </StatusBanner>
+      )}
+    </fieldset>
+  )
+}
