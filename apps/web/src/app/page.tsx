@@ -15,6 +15,7 @@ import {
 } from '@/lib/api'
 import { Field, PageShell, StatusBanner } from '@/components/ui'
 import { HeroEditor } from '@/components/hero-editor'
+import { ReleasePanel } from '@/components/release-panel'
 
 type UiState =
   | 'loading'
@@ -325,6 +326,7 @@ export default function HomePage() {
         </form>
       )}
       <HeroEditor />
+      <ReleasePanel />
     </PageShell>
   )
 }

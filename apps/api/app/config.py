@@ -1,3 +1,4 @@
+import math
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -6,6 +7,11 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
+
+
+def minimum_release_worker_lease_seconds(delivery_timeout_seconds: float) -> int:
+    """Lease must cover reconciliation GET + delivery POST plus a safety buffer."""
+    return math.ceil(2 * float(delivery_timeout_seconds)) + 5
 
 
 class Settings(BaseSettings):
@@ -34,6 +40,15 @@ class Settings(BaseSettings):
     preview_site_origin: str = "https://worldcashbox.ru"
     preview_delivery_secret: str = ""
     preview_delivery_timeout_seconds: float = Field(default=5.0, gt=0, le=15)
+
+    release_site_origin: str = "https://worldcashbox.ru"
+    release_delivery_secret: str = ""
+    release_delivery_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    release_worker_lease_seconds: int = Field(default=60, ge=5, le=3600)
+    release_worker_poll_seconds: float = Field(default=2.0, gt=0, le=60)
+    release_delivery_max_response_bytes: int = Field(
+        default=4096, ge=256, le=65_536
+    )
 
     @property
     def is_production(self) -> bool:
@@ -86,6 +101,89 @@ class Settings(BaseSettings):
             preview_url.hostname.lower() != "worldcashbox.ru"
         ):
             raise RuntimeError("Production PREVIEW_SITE_ORIGIN must be https://worldcashbox.ru")
+
+        release_url = urlsplit(self.release_site_origin.strip())
+        if (release_url.scheme not in {"http", "https"} or not release_url.hostname
+                or release_url.path not in {"", "/"} or release_url.query
+                or release_url.fragment or release_url.username or release_url.password):
+            raise RuntimeError("RELEASE_SITE_ORIGIN must be an absolute origin")
+        if self.is_production and (
+            release_url.scheme != "https"
+            or release_url.hostname.lower() != "worldcashbox.ru"
+        ):
+            raise RuntimeError(
+                "Production RELEASE_SITE_ORIGIN must be https://worldcashbox.ru"
+            )
+        if (
+            self.release_delivery_secret.strip()
+            and self.preview_delivery_secret.strip()
+            and self.release_delivery_secret == self.preview_delivery_secret
+        ):
+            raise RuntimeError(
+                "RELEASE_DELIVERY_SECRET must be distinct from PREVIEW_DELIVERY_SECRET"
+            )
+
+        min_lease = minimum_release_worker_lease_seconds(
+            self.release_delivery_timeout_seconds
+        )
+        if self.release_worker_lease_seconds < min_lease:
+            raise RuntimeError(
+                "RELEASE_WORKER_LEASE_SECONDS must be at least "
+                f"{min_lease} to cover reconciliation GET plus delivery POST "
+                f"(ceil(2 * RELEASE_DELIVERY_TIMEOUT_SECONDS) + 5; "
+                f"timeout={self.release_delivery_timeout_seconds})"
+            )
+
+    def validate_worker_configuration(self) -> None:
+        """Fail closed before the release worker loop or readiness check.
+
+        Secrets are never included in raised messages. The API may start without
+        a release secret in development/test; the production worker must not.
+        """
+        self.validate_runtime_safety()
+
+        secret = self.release_delivery_secret.strip()
+        if not secret:
+            raise RuntimeError(
+                "RELEASE_DELIVERY_SECRET is required for the release worker"
+            )
+        if len(secret) < 32:
+            raise RuntimeError(
+                "RELEASE_DELIVERY_SECRET must be at least 32 characters"
+            )
+
+        preview = self.preview_delivery_secret.strip()
+        if preview and secret == preview:
+            raise RuntimeError(
+                "RELEASE_DELIVERY_SECRET must be distinct from PREVIEW_DELIVERY_SECRET"
+            )
+
+        release_url = urlsplit(self.release_site_origin.strip())
+        hostname = (release_url.hostname or "").lower()
+        if (
+            release_url.scheme != "https"
+            or hostname != "worldcashbox.ru"
+            or release_url.path not in {"", "/"}
+            or release_url.query
+            or release_url.fragment
+            or release_url.username
+            or release_url.password
+        ):
+            raise RuntimeError(
+                "RELEASE_SITE_ORIGIN must be https://worldcashbox.ru "
+                "for the release worker"
+            )
+
+        min_lease = minimum_release_worker_lease_seconds(
+            self.release_delivery_timeout_seconds
+        )
+        if self.release_worker_lease_seconds < min_lease:
+            raise RuntimeError(
+                "RELEASE_WORKER_LEASE_SECONDS must be at least "
+                f"{min_lease} to cover reconciliation GET plus delivery POST "
+                f"(ceil(2 * RELEASE_DELIVERY_TIMEOUT_SECONDS) + 5; "
+                f"timeout={self.release_delivery_timeout_seconds})"
+            )
 
     def auth_configured(self) -> bool:
         return bool(

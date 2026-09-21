@@ -69,6 +69,26 @@ def require_edit(principal: Principal = Depends(current_principal)) -> Principal
     return principal
 
 
+def require_publish(principal: Principal = Depends(current_principal)) -> Principal:
+    try:
+        principal.require(Permission.PUBLISH)
+    except AuthError as exc:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
+    return principal
+
+
+def require_rollback(principal: Principal = Depends(current_principal)) -> Principal:
+    try:
+        principal.require(Permission.ROLLBACK)
+    except AuthError as exc:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
+    return principal
+
+
 def require_admin(principal: Principal = Depends(current_principal)) -> Principal:
     if principal.role != "admin":
         from fastapi import HTTPException

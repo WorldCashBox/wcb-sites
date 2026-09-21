@@ -1,8 +1,8 @@
-# WCB Sites (through Slice 02B)
+# WCB Sites (through Slice 03)
 
-Isolated foundation for the Sites CMS product. It provides fail-closed Office SSO, tenant isolation, an explicit projection of the Office platform-site registry, JSON Schema validation, and immutable revision flow for `site_settings@1`.
+Isolated foundation for the Sites CMS product. It provides fail-closed Office SSO, tenant isolation, an explicit projection of the Office platform-site registry, JSON Schema validation, immutable revision flow, and the first `page.home@1` draft/preview path.
 
-This is **not** production-ready CMS. Publish, preview, media, and site receivers are out of scope.
+This is **not** a complete production CMS. Hero preview is deployed; durable publish/rollback is Slice 04, media is Slice 05, and public CMS cutover starts in Slice 06.
 
 ## Requirements
 
@@ -97,6 +97,10 @@ Authorization: Bearer <office-access-token>
 The API forwards the current Office access token to `GET {OFFICE_URL}/api/v1/platform/sites`, validates the complete tenant snapshot, and then applies it atomically. It rejects stale versions, same-version data drift, tenant mismatch, duplicate identities, mapping conflicts, and snapshots that omit an already managed site. Local unmanaged rows are reported but not deleted. Newly discovered sites receive only a `SiteRef`; content manifests remain an explicit later operation.
 
 See [Slice 02B contract](docs/slice-02b-office-registry-reconciliation.md).
+
+The first real-site preview is specified in [Slice 03](docs/slice-03-editor-preview.md).
+The approved durable publish boundary is specified in
+[Slice 04](docs/slice-04-release-rollback.md).
 
 Production topology and rollout procedure are documented in [production runbook](docs/production-runbook.md).
 

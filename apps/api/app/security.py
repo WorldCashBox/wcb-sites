@@ -31,12 +31,21 @@ class AuthError(Exception):
 class Permission(StrEnum):
     READ = "read"
     EDIT = "edit"
+    PUBLISH = "publish"
+    ROLLBACK = "rollback"
 
 
 ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
     "viewer": frozenset({Permission.READ}),
     "manager": frozenset({Permission.READ, Permission.EDIT}),
-    "admin": frozenset({Permission.READ, Permission.EDIT}),
+    "admin": frozenset(
+        {
+            Permission.READ,
+            Permission.EDIT,
+            Permission.PUBLISH,
+            Permission.ROLLBACK,
+        }
+    ),
 }
 
 
