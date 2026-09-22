@@ -575,6 +575,156 @@ class SitesService:
             "revision_ids": created_revisions,
         }
 
+    def bulk_upsert_products(
+        self,
+        *,
+        org_id: str,
+        site_key: str,
+        actor_sub: str,
+        items: list[dict[str, Any]],
+        request_id: str,
+    ) -> dict[str, Any]:
+        """Idempotent product upserts. Never archives missing SKUs or publishes."""
+        site = self._require_site(org_id, site_key)
+        content_type = self.content_types.get(
+            org_id, site.id, PRODUCT_CONTENT_TYPE, PRODUCT_SCHEMA_VERSION
+        )
+        if content_type is None:
+            raise ServiceError(
+                404, "content_type_not_found", "product@1 is not configured for this site"
+            )
+        created = 0
+        updated = 0
+        unchanged = 0
+        created_revisions: list[str] = []
+        try:
+            for item in items:
+                if not isinstance(item, dict):
+                    raise ServiceError(
+                        422, "bulk_upsert_invalid", "Each upsert item must be an object"
+                    )
+                product_id = item.get("id")
+                if not isinstance(product_id, str) or not PRODUCT_ID_RE.fullmatch(product_id):
+                    raise ServiceError(422, "product_id_invalid", "Product id is invalid")
+                entry_key = f"product:{product_id}"
+                entry = self.entries.get_by_key(
+                    org_id, site.id, content_type.id, entry_key, for_update=True
+                )
+                head = self.revisions.get_head(org_id, entry.id) if entry is not None else None
+                if entry is not None and entry.archived_at is not None:
+                    raise ServiceError(
+                        409,
+                        "entry_archived",
+                        "Archived products cannot be upserted via SBIS sync",
+                        details={"product_id": product_id},
+                    )
+                if head is None:
+                    next_payload = copy.deepcopy(item)
+                    if "gallery" not in next_payload:
+                        next_payload["gallery"] = []
+                    if "features" not in next_payload:
+                        next_payload["features"] = []
+                    normalize_product_payload_for_schema(next_payload)
+                    schema_errors = validate_payload(content_type.json_schema, next_payload)
+                    if schema_errors:
+                        raise ServiceError(
+                            422,
+                            "validation_failed",
+                            "Bulk upsert payload failed schema validation",
+                            details={"fields": schema_errors, "product_id": product_id},
+                        )
+                    if entry is None:
+                        entry = Entry(
+                            org_id=org_id,
+                            site_id=site.id,
+                            content_type_id=content_type.id,
+                            entry_key=entry_key,
+                        )
+                        self.db.add(entry)
+                        try:
+                            self.db.flush()
+                        except IntegrityError:
+                            self.db.rollback()
+                            raise ServiceError(
+                                409, "revision_conflict", "Product was already created"
+                            ) from None
+                    revision = self.revisions.create(
+                        org_id=org_id,
+                        entry_id=entry.id,
+                        number=1,
+                        payload=next_payload,
+                        payload_checksum=payload_checksum(next_payload),
+                        base_revision_id=None,
+                        created_by=actor_sub,
+                    )
+                    created_revisions.append(str(revision.id))
+                    created += 1
+                    continue
+
+                next_payload = copy.deepcopy(head.payload)
+                for key, value in item.items():
+                    next_payload[key] = value
+                if "gallery" not in next_payload:
+                    next_payload["gallery"] = []
+                normalize_product_payload_for_schema(next_payload)
+                if next_payload.get("id") != product_id:
+                    raise ServiceError(
+                        422,
+                        "product_id_mismatch",
+                        "Product payload id must match the stable product id",
+                    )
+                if payload_checksum(next_payload) == head.payload_checksum:
+                    unchanged += 1
+                    continue
+                schema_errors = validate_payload(content_type.json_schema, next_payload)
+                if schema_errors:
+                    raise ServiceError(
+                        422,
+                        "validation_failed",
+                        "Bulk upsert payload failed schema validation",
+                        details={"fields": schema_errors, "product_id": product_id},
+                    )
+                revision = self.revisions.create(
+                    org_id=org_id,
+                    entry_id=entry.id,
+                    number=head.number + 1,
+                    payload=next_payload,
+                    payload_checksum=payload_checksum(next_payload),
+                    base_revision_id=head.id,
+                    created_by=actor_sub,
+                )
+                created_revisions.append(str(revision.id))
+                updated += 1
+            self.audit.create(
+                org_id=org_id,
+                site_id=site.id,
+                actor_sub=actor_sub,
+                action="product.bulk_upsert",
+                entity_type="content_type",
+                entity_id=str(content_type.id),
+                result="success",
+                request_id=request_id,
+                metadata={
+                    "created": created,
+                    "updated": updated,
+                    "unchanged": unchanged,
+                    "revision_ids": created_revisions,
+                },
+            )
+            self.db.commit()
+        except ServiceError:
+            self.db.rollback()
+            raise
+        except Exception:
+            self.db.rollback()
+            raise
+        return {
+            "created": created,
+            "updated": updated,
+            "unchanged": unchanged,
+            "revision_ids": created_revisions,
+        }
+
     def create_page_home_preview(
         self, *, org_id: str, site_key: str, actor_sub: str,
         revision_id: uuid.UUID, renderer_build: str, request_id: str,
@@ -987,6 +1137,7 @@ class SitesService:
             raise ServiceError(
                 422, "catalog_taxonomy_required", "Catalog taxonomy revision is required"
             )
+        taxonomy_pairs = self._taxonomy_category_pairs(taxonomy_head.payload)
         resolved: list[tuple[Any, Entry, Any]] = [
             self._resolve_current_release_revision(
                 org_id, site.id, taxonomy_type, taxonomy_entry, taxonomy_head.id
@@ -1030,6 +1181,19 @@ class SitesService:
                 raise ServiceError(
                     422, "catalog_product_duplicate", "Catalog products must have unique ids"
                 )
+            category = head.payload.get("category")
+            subcategory = head.payload.get("subcategory")
+            if not isinstance(category, str) or (category, subcategory) not in taxonomy_pairs:
+                raise ServiceError(
+                    422,
+                    "catalog_taxonomy_mismatch",
+                    "Product category/subcategory must exist in taxonomy head",
+                    details={
+                        "product_id": payload_id,
+                        "category": category,
+                        "subcategory": subcategory,
+                    },
+                )
             product_ids.add(payload_id)
             resolved.append(
                 self._resolve_current_release_revision(
@@ -1052,6 +1216,29 @@ class SitesService:
             stream=RELEASE_STREAM_CATALOG,
             renderer_contract=RENDERER_CONTRACT_CATALOG,
         )
+
+    def _taxonomy_category_pairs(self, payload: dict[str, Any]) -> set[tuple[str, str | None]]:
+        pairs: set[tuple[str, str | None]] = set()
+        categories = payload.get("categories")
+        if not isinstance(categories, list):
+            return pairs
+        for category in categories:
+            if not isinstance(category, dict):
+                continue
+            category_id = category.get("id")
+            if not isinstance(category_id, str):
+                continue
+            pairs.add((category_id, None))
+            subs = category.get("subcategories")
+            if not isinstance(subs, list):
+                continue
+            for sub in subs:
+                if not isinstance(sub, dict):
+                    continue
+                sub_id = sub.get("id")
+                if isinstance(sub_id, str):
+                    pairs.add((category_id, sub_id))
+        return pairs
 
     def rollback_release(
         self,

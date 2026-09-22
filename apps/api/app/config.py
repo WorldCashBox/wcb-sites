@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     release_catalog_delivery_secret: str = ""
     release_catalog_receive_path: str = "/api/cms-catalog-release/receive"
     release_catalog_deployment_path: str = "/api/cms-catalog-release/deployment"
+    # Site→CMS SBIS machine credential. Scoped to catalog sync only; never publish.
+    sbis_sync_secret: str = ""
+    sbis_sync_org_id: str = "wcb"
+    sbis_sync_site_key: str = "worldcashbox"
 
     media_s3_endpoint_url: str = ""
     media_s3_region: str = ""
@@ -159,6 +163,25 @@ class Settings(BaseSettings):
                     "RELEASE_CATALOG_DELIVERY_SECRET must be distinct from "
                     "PREVIEW_DELIVERY_SECRET"
                 )
+        sbis_secret = self.sbis_sync_secret.strip()
+        if sbis_secret:
+            if len(sbis_secret) < 32:
+                raise RuntimeError(
+                    "SBIS_SYNC_SECRET must be at least 32 characters"
+                )
+            for other_name, other_value in (
+                ("RELEASE_DELIVERY_SECRET", self.release_delivery_secret),
+                ("PREVIEW_DELIVERY_SECRET", self.preview_delivery_secret),
+                ("RELEASE_CATALOG_DELIVERY_SECRET", self.release_catalog_delivery_secret),
+            ):
+                if other_value.strip() and sbis_secret == other_value.strip():
+                    raise RuntimeError(
+                        f"SBIS_SYNC_SECRET must be distinct from {other_name}"
+                    )
+            if self.sbis_sync_org_id.strip() != "wcb":
+                raise RuntimeError("SBIS_SYNC_ORG_ID must be wcb")
+            if self.sbis_sync_site_key.strip() != "worldcashbox":
+                raise RuntimeError("SBIS_SYNC_SITE_KEY must be worldcashbox")
         for path_name, path_value in (
             ("RELEASE_CATALOG_RECEIVE_PATH", self.release_catalog_receive_path),
             ("RELEASE_CATALOG_DEPLOYMENT_PATH", self.release_catalog_deployment_path),

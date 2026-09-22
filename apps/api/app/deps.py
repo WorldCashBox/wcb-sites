@@ -15,6 +15,7 @@ from app.security import (
     Permission,
     Principal,
     authenticate_office_token,
+    authenticate_sbis_machine_token,
     extract_access_token,
 )
 from app.services.sites import SitesService
@@ -69,6 +70,41 @@ def require_edit(principal: Principal = Depends(current_principal)) -> Principal
 
         raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
     return principal
+
+
+def require_sbis_sync_edit(
+    request: Request,
+    settings: Settings = Depends(settings_dep),
+) -> Principal:
+    """Office editor JWT or scoped SBIS machine secret (edit only, no publish)."""
+    from fastapi import HTTPException
+
+    authorization = request.headers.get("authorization")
+    if authorization is not None:
+        scheme, _, value = authorization.partition(" ")
+        if scheme.lower() == "bearer" and value.strip():
+            machine = authenticate_sbis_machine_token(value.strip(), settings)
+            if machine is not None:
+                return machine
+    try:
+        token = extract_access_token(request, settings)
+        principal = authenticate_office_token(token, settings)
+        principal.require(Permission.EDIT)
+        return principal
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
+
+
+def assert_sbis_machine_scope(principal: Principal, site_key: str, settings: Settings) -> None:
+    if not principal.is_sbis_machine:
+        return
+    from fastapi import HTTPException
+
+    if (
+        principal.org_id != settings.sbis_sync_org_id.strip()
+        or site_key != settings.sbis_sync_site_key.strip()
+    ):
+        raise HTTPException(status_code=403, detail={"code": "machine_scope_forbidden"})
 
 
 def require_publish(principal: Principal = Depends(current_principal)) -> Principal:
