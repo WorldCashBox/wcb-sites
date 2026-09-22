@@ -1,6 +1,6 @@
 # Slice 07 — dark catalog CMS (products + taxonomy)
 
-Status: implementation in progress, 2026-09-22.
+Status: dark rollout complete on production, 2026-09-22.
 
 ## Decision
 

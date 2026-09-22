@@ -41,6 +41,7 @@ from app.repositories import (
     SiteRepository,
 )
 from app.security import validate_payload
+from app.services.product_normalize import normalize_product_payload_for_schema
 from app.services.release_worker import count_outbox_generations
 
 
@@ -517,6 +518,10 @@ class SitesService:
                 ):
                     if field in item and next_payload.get(field) != item[field]:
                         next_payload[field] = item[field]
+                        changed = True
+                if normalize_product_payload_for_schema(next_payload):
+                    # Clamp may change fields even when SBIS sent the same raw values.
+                    if next_payload != head.payload:
                         changed = True
                 if not changed:
                     unchanged += 1

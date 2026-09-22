@@ -17,6 +17,7 @@ from app.models import ContentType, Entry, MediaAsset, MediaVariant, MediaVersio
 from app.security import validate_payload
 from app.seed import PAGE_HOME_DEFAULT_PAYLOAD
 from app.services.media import ALLOWED_IMAGE_TYPES, MediaService
+from app.services.product_normalize import normalize_product_payload_for_schema
 
 
 class LegacyImportError(RuntimeError):
@@ -497,6 +498,7 @@ class LegacySiteImporter:
         missing_images: list[dict[str, Any]] = []
         blocked: list[dict[str, Any]] = []
         accepted: list[dict[str, Any]] = []
+        normalized: list[dict[str, Any]] = []
         image_paths: list[str] = []
         seen_product_ids: set[str] = set()
         image_sha_by_path: dict[str, str] = {}
@@ -523,6 +525,9 @@ class LegacySiteImporter:
             payload = copy.deepcopy(raw)
             # Drop explicit nulls so optional schema fields stay omitted.
             payload = {key: value for key, value in payload.items() if value is not None}
+            notes = normalize_product_payload_for_schema(payload)
+            if notes:
+                normalized.append({"id": product_id, "notes": notes})
             gallery: list[dict[str, str]] = []
             paths: list[str] = []
             if isinstance(payload.get("image"), str) and payload["image"].strip():
@@ -601,6 +606,7 @@ class LegacySiteImporter:
                 "products_source": len(products),
                 "products_accepted": len(validated_products),
                 "products_blocked": len(blocked),
+                "products_normalized": len(normalized),
                 "categories": len(categories),
                 "subcategories": subcategory_count,
                 "missing_images": len(missing_images),
@@ -616,6 +622,7 @@ class LegacySiteImporter:
             ],
             "missing_images": missing_images,
             "blocked": blocked,
+            "normalized": normalized,
             "media": {"created": 0, "reused": 0},
             "entries": {"created": 0, "unchanged": 0},
             "revisions": {"created": 0, "unchanged": 0},
