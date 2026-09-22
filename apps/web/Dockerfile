@@ -2,6 +2,7 @@ FROM node:24-bookworm-slim AS dependencies
 
 WORKDIR /app
 COPY package.json package-lock.json ./
+COPY vendor ./vendor
 RUN npm ci
 
 FROM node:24-bookworm-slim AS builder
@@ -31,6 +32,7 @@ RUN groupadd --gid 10001 sites \
 
 COPY --from=builder --chown=10001:10001 /app/.next/standalone ./
 COPY --from=builder --chown=10001:10001 /app/.next/static ./.next/static
+COPY --from=builder --chown=10001:10001 /app/public ./public
 
 USER 10001:10001
 
