@@ -144,7 +144,6 @@ export function CatalogReleasePanel() {
       title="Catalog release (dark)"
       lead="stream=catalog · worldcashbox-catalog@1 · не пишет products.json"
       headingId="catalog-release-heading"
-      wide
     >
       {loadState === 'loading' ? (
         <StatusBanner tone="info">Загрузка…</StatusBanner>

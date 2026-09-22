@@ -1,8 +1,12 @@
 'use client'
 
 import type { ReactNode } from 'react'
-import { BrandLockup } from '@/components/BrandLockup'
-import { ThemeToggle } from '@/components/ThemeToggle'
+import {
+  AppShell,
+  BrandLockup,
+  ThemeToggle,
+  type AppShellNavItem,
+} from '@/components/wcb-shell'
 import {
   IconCatalog,
   IconHome,
@@ -67,68 +71,39 @@ type Props = {
 export function SitesShell({ section, onSectionChange, children }: Props) {
   const meta = TITLES[section]
 
+  const nav: AppShellNavItem[] = [
+    ...NAV.map(({ id, label, icon: Icon }) => ({
+      id,
+      label,
+      active: section === id,
+      icon: <Icon size={18} />,
+      onSelect: () => onSectionChange(id),
+    })),
+    {
+      id: 'office',
+      label: 'Офис',
+      href: OFFICE_URL,
+      external: true,
+      icon: <IconOffice size={18} />,
+    },
+  ]
+
   return (
-    <div className="layout layout--shell">
-      <a href="#main-content" className="skip-link">
-        Перейти к содержимому
-      </a>
-      <aside className="shell-sidebar" aria-label="Навигация">
-        <div className="shell-sidebar__top">
-          <div className="shell-sidebar__brand">
-            <BrandLockup />
-          </div>
-
-          <p className="shell-sidebar__section">Рабочее пространство</p>
-          <nav className="shell-sidebar__nav">
-            {NAV.map(({ id, label, icon: Icon }) => {
-              const active = section === id
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  className={`shell-nav${active ? ' is-active' : ''}`}
-                  aria-current={active ? 'page' : undefined}
-                  onClick={() => onSectionChange(id)}
-                >
-                  <span className="shell-nav__icon">
-                    <Icon size={17} />
-                  </span>
-                  <span className="shell-nav__label">{label}</span>
-                </button>
-              )
-            })}
-          </nav>
-
-          <p className="shell-sidebar__section">Сервисы</p>
-          <nav className="shell-sidebar__nav" aria-label="Сервисы WorldCash">
-            <a
-              className="shell-nav"
-              href={OFFICE_URL}
-              target="_blank"
-              rel="noreferrer"
-            >
-              <span className="shell-nav__icon">
-                <IconOffice size={17} />
-              </span>
-              <span className="shell-nav__label">Офис</span>
-            </a>
-          </nav>
-        </div>
-
-        <div className="shell-sidebar__bottom">
-          <ThemeToggle />
-        </div>
-      </aside>
-
-      <main id="main-content" className="shell-main" tabIndex={-1}>
-        <div className="shell-page">
-          <header className="shell-page__header">
-            <h1 className="page-title">{meta.title}</h1>
-            <p className="page-lead">{meta.lead}</p>
-          </header>
-          {children}
-        </div>
-      </main>
-    </div>
+    <AppShell
+      brand={
+        <BrandLockup
+          subtitle="Sites"
+          ariaLabel="WorldCashbox Sites"
+        />
+      }
+      nav={nav}
+      title={meta.title}
+      sidebarStorageKey="wcb_sites_sidebar_mode"
+      sidebarLabel="Навигация Sites"
+      topbarEnd={<ThemeToggle storageKey="wcb_sites_theme" />}
+    >
+      <p className="page-lead">{meta.lead}</p>
+      {children}
+    </AppShell>
   )
 }

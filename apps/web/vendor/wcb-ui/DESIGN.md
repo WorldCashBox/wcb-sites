@@ -35,6 +35,10 @@ Quiet internal tools. Lime brand on a warm green-black dark theme. One family (O
 - Control motion is color/border transitions only.
 - Content is visible by default. Never gate text or controls on an entrance `opacity: 0`.
 
+## Shell
+
+Shared app chrome lives here: `shell.css` + `react/AppShell` (sidebar modes Закреплено / По наведению / По кнопке, topbar, `.main` column, brand lockup). Canon is Office. Modules must not fork a second shell — fix here, sync vendor, reuse.
+
 ## What stays in the app
 
-Shell layout, feature screens, domain tokens, React components, brand image assets.
+Feature screens, domain tokens (KB / board / Hub inbox), notification bell, brand image assets under `/public`.

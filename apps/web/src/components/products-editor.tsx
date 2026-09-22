@@ -167,7 +167,6 @@ export function ProductsEditor() {
       title="Товары"
       lead={`Всего: ${entries.length}. Публичный cutover — Slice 08.`}
       headingId="products-heading"
-      wide
     >
       {message ? <StatusBanner tone={tone}>{message}</StatusBanner> : null}
       <div className="sites-toolbar">

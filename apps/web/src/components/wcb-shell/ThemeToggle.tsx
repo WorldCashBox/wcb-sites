@@ -2,13 +2,15 @@
 
 import { useEffect, useState } from 'react'
 
-const KEY = 'wcb_sites_theme'
+type Props = {
+  storageKey?: string
+}
 
-export function ThemeToggle() {
+export function ThemeToggle({ storageKey = 'wcb_theme' }: Props) {
   const [theme, setTheme] = useState<'light' | 'dark'>('light')
 
   useEffect(() => {
-    const stored = localStorage.getItem(KEY) as 'light' | 'dark' | null
+    const stored = localStorage.getItem(storageKey) as 'light' | 'dark' | null
     const preferred =
       stored ||
       (window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -16,12 +18,12 @@ export function ThemeToggle() {
         : 'light')
     setTheme(preferred)
     document.documentElement.setAttribute('data-theme', preferred)
-  }, [])
+  }, [storageKey])
 
   function toggle() {
     const next = theme === 'light' ? 'dark' : 'light'
     setTheme(next)
-    localStorage.setItem(KEY, next)
+    localStorage.setItem(storageKey, next)
     document.documentElement.setAttribute('data-theme', next)
   }
 

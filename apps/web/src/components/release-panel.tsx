@@ -304,7 +304,6 @@ export function ReleasePanel() {
       title="Production release · page.home"
       lead="Публикация создаёт immutable release и outbox-событие. Публичный сайт пока не читает CMS-снимки (dark receiver)."
       headingId="release-panel-heading"
-      wide
     >
       {loadState === 'loading' && (
         <StatusBanner tone="info">Загрузка релизов и deployment…</StatusBanner>

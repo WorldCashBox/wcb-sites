@@ -1,19 +1,27 @@
+'use client'
+
+import type { ReactNode } from 'react'
+
 type Props = {
   href?: string | null
   subtitle?: string
   className?: string
+  markSrc?: string
+  ariaLabel?: string
 }
 
 export function BrandLockup({
   href = '/',
-  subtitle = 'Sites',
+  subtitle,
   className = '',
+  markSrc = '/brand/logo-icon.png',
+  ariaLabel = 'WorldCashbox',
 }: Props) {
-  const inner = (
+  const inner: ReactNode = (
     <>
       <img
         className="brand-lockup__mark"
-        src="/brand/logo-icon.png"
+        src={markSrc}
         alt=""
         width={32}
         height={32}
@@ -36,7 +44,7 @@ export function BrandLockup({
       <a
         href={href}
         className={`brand-lockup ${className}`.trim()}
-        aria-label="WorldCashbox Sites"
+        aria-label={ariaLabel}
       >
         {inner}
       </a>

@@ -45,19 +45,14 @@ export function Panel({
   lead,
   children,
   headingId,
-  wide = false,
 }: {
   title?: string
   lead?: string
   children: ReactNode
   headingId?: string
-  wide?: boolean
 }) {
   return (
-    <section
-      className={`sites-panel${wide ? ' sites-panel--wide' : ''}`}
-      aria-labelledby={headingId}
-    >
+    <section className="sites-panel" aria-labelledby={headingId}>
       {title ? (
         <div className="sites-panel__head">
           <h2 id={headingId} className="section-title">

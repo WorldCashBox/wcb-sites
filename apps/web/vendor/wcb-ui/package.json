@@ -8,11 +8,18 @@
     "./index.css": "./src/index.css",
     "./tokens.css": "./src/tokens.css",
     "./base.css": "./src/base.css",
-    "./controls.css": "./src/controls.css"
+    "./controls.css": "./src/controls.css",
+    "./shell.css": "./src/shell.css",
+    "./react": "./react/index.ts",
+    "./react/*": "./react/*"
   },
   "files": [
     "src",
+    "react",
     "DESIGN.md",
     "README.md"
-  ]
+  ],
+  "peerDependencies": {
+    "react": ">=18"
+  }
 }

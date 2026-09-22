@@ -19,11 +19,11 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="ru" className={`sites-app ${onest.variable}`} suppressHydrationWarning>
+    <html lang="ru" className={onest.variable} suppressHydrationWarning>
       <head>
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem('wcb_sites_theme');if(!t)t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t);}catch(e){}})();`,
+            __html: `(function(){try{var t=localStorage.getItem('wcb_sites_theme');if(!t)t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t);var m=localStorage.getItem('wcb_sites_sidebar_mode');if(m!=='pinned'&&m!=='hover'&&m!=='manual')m='pinned';document.documentElement.setAttribute('data-sidebar',m);}catch(e){}})();`,
           }}
         />
       </head>
