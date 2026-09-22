@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import json
 from dataclasses import dataclass
 from enum import StrEnum
@@ -19,6 +20,7 @@ OFFICE_ALGORITHM = "HS256"
 OFFICE_ROLES = frozenset({"viewer", "manager", "admin"})
 MANIFEST_DIR = Path(__file__).resolve().parent / "manifests"
 FORMAT_CHECKER = FormatChecker()
+MACHINE_SBIS_SUB = "machine:sbis-sync"
 
 
 class AuthError(Exception):
@@ -48,6 +50,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
     ),
 }
 
+MACHINE_SBIS_PERMISSIONS = frozenset({Permission.READ, Permission.EDIT})
+
 
 @dataclass(frozen=True, slots=True)
 class Principal:
@@ -57,10 +61,15 @@ class Principal:
     name: str
     role: str
     permissions: frozenset[Permission]
+    machine_scope: str | None = None
 
     def require(self, permission: Permission) -> None:
         if permission not in self.permissions:
             raise AuthError(status.HTTP_403_FORBIDDEN, "permission_forbidden")
+
+    @property
+    def is_sbis_machine(self) -> bool:
+        return self.machine_scope == "sbis-sync"
 
 
 def extract_access_token(request: Request, settings: Settings) -> str:
@@ -75,6 +84,36 @@ def extract_access_token(request: Request, settings: Settings) -> str:
     if not token or not token.strip():
         raise AuthError(status.HTTP_401_UNAUTHORIZED, "unauthorized")
     return token.strip()
+
+
+def authenticate_sbis_machine_token(
+    token: str, settings: Settings
+) -> Principal | None:
+    """Return a scoped machine principal when the bearer matches SBIS_SYNC_SECRET.
+
+    Fail-closed: missing/short/mismatched secret yields None so callers can fall
+    back to Office JWT auth. Never grants publish/rollback.
+    """
+    expected = settings.sbis_sync_secret.strip()
+    if len(expected) < 32:
+        return None
+    provided = token.strip()
+    if len(provided) != len(expected):
+        # Keep a constant-time compare for equal-length buffers only.
+        dummy = expected.encode("utf-8")
+        hmac.compare_digest(dummy, dummy)
+        return None
+    if not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
+        return None
+    return Principal(
+        sub=MACHINE_SBIS_SUB,
+        org_id=settings.sbis_sync_org_id.strip() or "wcb",
+        email="",
+        name="SBIS sync",
+        role="machine",
+        permissions=MACHINE_SBIS_PERMISSIONS,
+        machine_scope="sbis-sync",
+    )
 
 
 def authenticate_office_token(token: str, settings: Settings) -> Principal:

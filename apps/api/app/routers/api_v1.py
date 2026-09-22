@@ -16,6 +16,8 @@ from app.deps import (
     require_publish,
     require_read,
     require_rollback,
+    require_sbis_sync_edit,
+    assert_sbis_machine_scope,
     request_id_dep,
     media_service,
     sites_service,
@@ -43,6 +45,8 @@ from app.schemas import (
     RevisionOut,
     PreviewOut,
     SbisSyncOut,
+    BulkUpsertProductsOut,
+    BulkUpsertProductsRequest,
     SbisSyncRequest,
     SiteOut,
     CreateMediaUploadRequest,
@@ -540,10 +544,12 @@ def create_product(
 def sbis_sync_products(
     site_key: str,
     body: SbisSyncRequest,
-    principal: Principal = Depends(require_edit),
+    principal: Principal = Depends(require_sbis_sync_edit),
+    settings: Settings = Depends(settings_dep),
     service: SitesService = Depends(sites_service),
     request_id: str = Depends(request_id_dep),
 ):
+    assert_sbis_machine_scope(principal, site_key, settings)
     try:
         result = service.sbis_sync_products(
             org_id=principal.org_id,
@@ -553,6 +559,32 @@ def sbis_sync_products(
             request_id=request_id,
         )
         return SbisSyncOut(**result)
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+
+
+@router.post("/sites/{site_key}/products/bulk-upsert", response_model=BulkUpsertProductsOut)
+def bulk_upsert_products(
+    site_key: str,
+    body: BulkUpsertProductsRequest,
+    principal: Principal = Depends(require_sbis_sync_edit),
+    settings: Settings = Depends(settings_dep),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    assert_sbis_machine_scope(principal, site_key, settings)
+    try:
+        result = service.bulk_upsert_products(
+            org_id=principal.org_id,
+            site_key=site_key,
+            actor_sub=principal.sub,
+            items=body.items,
+            request_id=request_id,
+        )
+        return BulkUpsertProductsOut(**result)
     except ServiceError as exc:
         return _error_response(
             status_code=exc.status_code, code=exc.code, message=exc.message,

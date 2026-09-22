@@ -168,7 +168,7 @@ class SbisSyncItem(BaseModel):
     stockUpdatedAt: str | None = None
     sbisId: str | int | None = None
     sbisPriceListId: int | None = None
-    sbisWarehouseId: int | None = None
+    sbisWarehouseId: str | int | None = None
 
     model_config = ConfigDict(extra="allow")
 
@@ -181,6 +181,17 @@ class SbisSyncOut(BaseModel):
     updated: int
     unchanged: int
     missing: int
+    revision_ids: list[str] = Field(default_factory=list)
+
+
+class BulkUpsertProductsRequest(BaseModel):
+    items: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class BulkUpsertProductsOut(BaseModel):
+    created: int
+    updated: int
+    unchanged: int
     revision_ids: list[str] = Field(default_factory=list)
 
 
