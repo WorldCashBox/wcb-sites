@@ -326,11 +326,16 @@ class ReleaseItemRepository:
     def get_for_release(
         self, org_id: str, release_id: uuid.UUID
     ) -> ReleaseItem | None:
+        return next(iter(self.list_for_release(org_id, release_id)), None)
+
+    def list_for_release(
+        self, org_id: str, release_id: uuid.UUID
+    ) -> list[ReleaseItem]:
         stmt = select(ReleaseItem).where(
             ReleaseItem.org_id == org_id,
             ReleaseItem.release_id == release_id,
         )
-        return self.db.scalars(stmt).first()
+        return list(self.db.scalars(stmt).all())
 
 
 class OutboxRepository:

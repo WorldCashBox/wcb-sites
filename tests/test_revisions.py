@@ -176,7 +176,8 @@ def test_seed_is_idempotent(db_session):
     require_destructive_reset_confirmation(raw_url=TEST_DB_URL, explicit_confirm=True)
     db_session.execute(
         text(
-            "TRUNCATE audit_events, revisions, entries, content_types, site_refs "
+            "TRUNCATE media_upload_sessions, media_variants, media_versions, media_assets, "
+            "audit_events, revisions, entries, content_types, site_refs "
             "RESTART IDENTITY CASCADE"
         )
     )
@@ -192,8 +193,8 @@ def test_seed_is_idempotent(db_session):
     assert first["revision_id"] == second["revision_id"]
 
     assert db_session.scalar(select(func.count()).select_from(SiteRef)) == 1
-    assert db_session.scalar(select(func.count()).select_from(ContentType)) == 2
-    assert db_session.scalar(select(func.count()).select_from(Entry)) == 2
+    assert db_session.scalar(select(func.count()).select_from(ContentType)) == 4
+    assert db_session.scalar(select(func.count()).select_from(Entry)) == 3
     assert db_session.scalar(select(func.count()).select_from(Revision)) == 2
 
 
@@ -207,6 +208,8 @@ def test_content_types_and_audit_endpoints(client):
     assert types.status_code == 200
     assert {(item["key"], item["schema_version"]) for item in types.json()} == {
         ("page.home", 1),
+        ("page.home", 2),
+        ("promotion", 1),
         ("site_settings", 1),
     }
 

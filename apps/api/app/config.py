@@ -49,6 +49,18 @@ class Settings(BaseSettings):
     release_delivery_max_response_bytes: int = Field(
         default=4096, ge=256, le=65_536
     )
+    release_snapshot_max_bytes: int = Field(
+        default=1_048_576, ge=16_384, le=10_485_760
+    )
+
+    media_s3_endpoint_url: str = ""
+    media_s3_region: str = ""
+    media_s3_bucket: str = ""
+    media_s3_access_key_id: str = ""
+    media_s3_secret_access_key: str = ""
+    media_public_base_url: str = ""
+    media_upload_ttl_seconds: int = Field(default=900, ge=60, le=3600)
+    media_max_upload_bytes: int = Field(default=20_971_520, ge=1024, le=104_857_600)
 
     @property
     def is_production(self) -> bool:
@@ -122,6 +134,20 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "RELEASE_DELIVERY_SECRET must be distinct from PREVIEW_DELIVERY_SECRET"
             )
+
+        if self.media_public_base_url.strip():
+            media_url = urlsplit(self.media_public_base_url.strip())
+            if (
+                media_url.scheme not in {"http", "https"}
+                or not media_url.hostname
+                or media_url.username
+                or media_url.password
+                or media_url.query
+                or media_url.fragment
+            ):
+                raise RuntimeError("MEDIA_PUBLIC_BASE_URL must be an absolute http(s) URL")
+            if self.is_production and media_url.scheme != "https":
+                raise RuntimeError("Production MEDIA_PUBLIC_BASE_URL must use HTTPS")
 
         min_lease = minimum_release_worker_lease_seconds(
             self.release_delivery_timeout_seconds

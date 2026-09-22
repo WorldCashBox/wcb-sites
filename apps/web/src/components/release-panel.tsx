@@ -8,6 +8,10 @@ type HomeEntry = {
   current_revision: { id: string; number: number } | null
 }
 
+type PromotionEntry = {
+  current_revision: { id: string; number: number; payload: { id: number; order: number } } | null
+}
+
 export type ReleaseRow = {
   id: string
   number: number
@@ -16,6 +20,12 @@ export type ReleaseRow = {
   manifest_checksum: string
   rollback_of_id: string | null
   revision_id: string
+  items?: Array<{
+    content_type: string
+    schema_version: number
+    entry_key: string
+    revision_id: string
+  }>
   created_by: string
   created_at: string
   observed_at: string | null
@@ -104,6 +114,8 @@ export function ReleasePanel() {
   const [revision, setRevision] = useState<{ id: string; number: number } | null>(
     null,
   )
+  const [bundleRevision, setBundleRevision] = useState<{ id: string; number: number } | null>(null)
+  const [promotionRevisions, setPromotionRevisions] = useState<string[]>([])
   const [busy, setBusy] = useState<ActionBusy>(null)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
@@ -113,12 +125,24 @@ export function ReleasePanel() {
       setMessage('')
     }
     try {
-      const [home, list, deploy] = await Promise.all([
+      const [home, homeV2, promotions, list, deploy] = await Promise.all([
         apiFetch<HomeEntry>('/api/v1/sites/worldcashbox/entries/home'),
+        apiFetch<HomeEntry>('/api/v1/sites/worldcashbox/entries/home-v2'),
+        apiFetch<PromotionEntry[]>('/api/v1/sites/worldcashbox/promotions'),
         apiFetch<ReleaseRow[]>('/api/v1/sites/worldcashbox/releases'),
         apiFetch<DeploymentState>('/api/v1/sites/worldcashbox/deployment'),
       ])
       setRevision(home.current_revision)
+      setBundleRevision(homeV2.current_revision)
+      setPromotionRevisions(
+        promotions
+          .filter((entry) => entry.current_revision !== null)
+          .sort((left, right) =>
+            (left.current_revision?.payload.order ?? 0) -
+            (right.current_revision?.payload.order ?? 0),
+          )
+          .map((entry) => entry.current_revision!.id),
+      )
       setReleases(list)
       setDeployment(deploy)
       setLoadState('ready')
@@ -174,6 +198,39 @@ export function ReleasePanel() {
       )
       setMessage(
         `Release #${created.number} создан со статусом ${created.status}. Доставку выполняет worker.`,
+      )
+      await refresh(true)
+    } catch (error) {
+      setActionError(formatError(error))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function publishBundle() {
+    if (!bundleRevision || busy) return
+    const expected = deployment?.observed?.release_id ?? null
+    if (
+      !window.confirm(
+        `Создать dark Slice 05 release из page.home@2 revision #${bundleRevision.number} и ${promotionRevisions.length} акций?\nПубличный renderer не переключается.`,
+      )
+    ) return
+    setBusy('publish')
+    setActionError('')
+    try {
+      const created = await apiFetch<ReleaseRow>(
+        '/api/v1/sites/worldcashbox/releases',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            home_revision_id: bundleRevision.id,
+            promotion_revision_ids: promotionRevisions,
+            expected_observed_release_id: expected,
+          }),
+        },
+      )
+      setMessage(
+        `Dark bundle #${created.number} создан: ${created.items?.length ?? 0} entries.`,
       )
       await refresh(true)
     } catch (error) {
@@ -327,6 +384,18 @@ export function ReleasePanel() {
           </button>
           <button
             type="button"
+            style={{ ...buttonStyle, marginLeft: 8, background: '#2f6b4f' }}
+            disabled={!bundleRevision || busy !== null}
+            onClick={() => void publishBundle()}
+          >
+            {busy === 'publish'
+              ? 'Публикация…'
+              : bundleRevision
+                ? `Dark bundle v2 + ${promotionRevisions.length} акций`
+                : 'Сначала сохраните page.home@2'}
+          </button>
+          <button
+            type="button"
             style={{ ...buttonStyle, marginLeft: 8, background: '#445466' }}
             disabled={busy !== null}
             onClick={() => void refresh()}
@@ -362,6 +431,12 @@ export function ReleasePanel() {
                 <code>{release.id}</code>
                 <br />
                 revision <code>{release.revision_id}</code>
+                {release.items && release.items.length > 1 && (
+                  <>
+                    <br />
+                    bundle: {release.items.length} entries
+                  </>
+                )}
                 <br />
                 {release.manifest_checksum}
                 <br />

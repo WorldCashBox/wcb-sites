@@ -35,7 +35,9 @@ def test_page_home_seed_is_fixed_and_idempotent(db_session):
         select(ContentType).where(ContentType.id == uuid.UUID(first["content_type_id"]))
     )
     home_type = db_session.scalar(
-        select(ContentType).where(ContentType.key == "page.home")
+        select(ContentType).where(
+            ContentType.key == "page.home", ContentType.schema_version == 1
+        )
     )
     assert content_type is not None and home_type is not None
     assert home_type.json_schema["x-wcb-renderer-contract"] == "worldcashbox@1"

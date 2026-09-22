@@ -1,8 +1,10 @@
-# WCB Sites (through Slice 03)
+# WCB Sites (through Slice 05)
 
 Isolated foundation for the Sites CMS product. It provides fail-closed Office SSO, tenant isolation, an explicit projection of the Office platform-site registry, JSON Schema validation, immutable revision flow, and the first `page.home@1` draft/preview path.
 
-This is **not** a complete production CMS. Hero preview is deployed; durable publish/rollback is Slice 04, media is Slice 05, and public CMS cutover starts in Slice 06.
+This is **not** a complete production CMS. Slice 05 provides provider-neutral
+media, promotions, atomic dark release bundles and deterministic legacy import.
+The public renderer still uses legacy content; CMS cutover starts in Slice 06.
 
 ## Requirements
 
@@ -101,6 +103,8 @@ See [Slice 02B contract](docs/slice-02b-office-registry-reconciliation.md).
 The first real-site preview is specified in [Slice 03](docs/slice-03-editor-preview.md).
 The approved durable publish boundary is specified in
 [Slice 04](docs/slice-04-release-rollback.md).
+Media, promotion bundles and import are specified in
+[Slice 05](docs/slice-05-media-promotions.md).
 
 Production topology and rollout procedure are documented in [production runbook](docs/production-runbook.md).
 
@@ -115,7 +119,32 @@ Production topology and rollout procedure are documented in [production runbook]
 - `POST /api/v1/sites/worldcashbox/entries/site-settings/revisions`
 - `GET /api/v1/sites/worldcashbox/entries/home`
 - `POST /api/v1/sites/worldcashbox/entries/home/revisions`
+- `GET|POST /api/v1/sites/worldcashbox/entries/home-v2[/revisions]`
+- `GET|POST /api/v1/sites/worldcashbox/promotions[/...]`
+- `GET|POST /api/v1/sites/worldcashbox/media[/...]`
+- `POST /api/v1/sites/worldcashbox/releases` (legacy `revision_id` or Slice 05 bundle)
 - `GET /api/v1/sites/worldcashbox/audit`
+
+## Deterministic legacy import
+
+The importer requires explicit database, tenant, site and source paths. It
+never writes inside the legacy checkout. Start with `--dry-run`, retain the
+reported inventory, then pass that report with `--expected-inventory` to make
+the write refuse source drift:
+
+```powershell
+python scripts\import_legacy_site.py `
+  --database-url "$env:DATABASE_URL" --org-id wcb --site-key worldcashbox `
+  --source-root C:\explicit\legacy\site `
+  --hero-left public\images\hero-left.png `
+  --hero-right public\images\hero-right.png `
+  --actor-sub legacy-import --dry-run `
+  --report C:\explicit\reports\sites-import-dry-run.json
+```
+
+Remove `--dry-run` only after review. Configure media storage through the
+`MEDIA_S3_*` and `MEDIA_PUBLIC_BASE_URL` environment variables; credentials
+are never accepted as command arguments or stored in the report.
 
 ## Auth
 

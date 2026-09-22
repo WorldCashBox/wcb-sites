@@ -82,6 +82,15 @@ class CreateRevisionRequest(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
+class CreateOptionalBaseRevisionRequest(BaseModel):
+    base_revision_id: uuid.UUID | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class ArchiveEntryRequest(BaseModel):
+    expected_revision_id: uuid.UUID
+
+
 class CreatePreviewRequest(BaseModel):
     revision_id: uuid.UUID
 
@@ -113,12 +122,21 @@ class AuditEventOut(BaseModel):
 
 
 class CreateReleaseRequest(BaseModel):
-    revision_id: uuid.UUID
+    revision_id: uuid.UUID | None = None
+    home_revision_id: uuid.UUID | None = None
+    promotion_revision_ids: list[uuid.UUID] | None = None
     expected_observed_release_id: uuid.UUID | None = None
 
 
 class RollbackReleaseRequest(BaseModel):
     expected_observed_release_id: uuid.UUID | None = None
+
+
+class ReleaseItemOut(BaseModel):
+    content_type: str
+    schema_version: int
+    entry_key: str
+    revision_id: uuid.UUID
 
 
 class ReleaseOut(BaseModel):
@@ -129,6 +147,7 @@ class ReleaseOut(BaseModel):
     manifest_checksum: str
     rollback_of_id: uuid.UUID | None
     revision_id: uuid.UUID
+    items: list[ReleaseItemOut] = Field(default_factory=list)
     created_by: str
     created_at: datetime
     observed_at: datetime | None = None
@@ -153,3 +172,51 @@ class DeploymentOut(BaseModel):
     observed: ObservedDeploymentOut | None
     sync_state: str
     environment: str
+
+
+class CreateMediaUploadRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    media_type: str = Field(min_length=1, max_length=128)
+    byte_size: int = Field(gt=0)
+    sha256: str = Field(min_length=64, max_length=64)
+    title: str | None = Field(default=None, max_length=255)
+
+
+class MediaUploadIntentOut(BaseModel):
+    session_id: uuid.UUID
+    asset_id: uuid.UUID
+    expires_at: datetime
+    upload_url: str
+    upload_headers: dict[str, str]
+
+
+class MediaVariantOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    sha256: str
+    byte_size: int
+    media_type: str
+    width: int
+    height: int
+    url: str
+
+
+class MediaVersionOut(BaseModel):
+    id: uuid.UUID
+    sha256: str
+    byte_size: int
+    media_type: str
+    width: int
+    height: int
+    created_by: str
+    created_at: datetime
+    variants: list[MediaVariantOut]
+
+
+class MediaAssetOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    created_by: str
+    created_at: datetime
+    archived_at: datetime | None
+    versions: list[MediaVersionOut]

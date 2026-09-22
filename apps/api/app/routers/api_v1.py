@@ -17,11 +17,14 @@ from app.deps import (
     require_read,
     require_rollback,
     request_id_dep,
+    media_service,
     sites_service,
 )
 from app.schemas import (
     AuditEventOut,
+    ArchiveEntryRequest,
     ContentTypeOut,
+    CreateOptionalBaseRevisionRequest,
     CreateReleaseRequest,
     CreateRevisionRequest,
     CreatePreviewRequest,
@@ -33,11 +36,17 @@ from app.schemas import (
     ErrorResponse,
     ObservedDeploymentOut,
     RegistryReconcileOut,
+    ReleaseItemOut,
     ReleaseOut,
     RollbackReleaseRequest,
     RevisionOut,
     PreviewOut,
     SiteOut,
+    CreateMediaUploadRequest,
+    MediaAssetOut,
+    MediaUploadIntentOut,
+    MediaVariantOut,
+    MediaVersionOut,
 )
 from app.deps import settings_dep
 from app.integrations.office_registry import OfficeRegistryClient, OfficeRegistryError
@@ -46,8 +55,45 @@ from app.integrations.preview_url import signed_preview_url
 from app.security import Principal, extract_access_token
 from app.services.registry import RegistryReconcileError, RegistryReconciler
 from app.services.sites import ServiceError, SitesService
+from app.services.media import MediaService
 
 router = APIRouter(prefix="/api/v1")
+
+
+def _entry_out(site, content_type, entry, head) -> EntryOut:
+    return EntryOut(
+        id=entry.id, site_key=site.site_key, content_type=content_type.key,
+        schema_version=content_type.schema_version, entry_key=entry.entry_key,
+        current_revision=RevisionOut.model_validate(head) if head else None,
+    )
+
+
+def _media_version_out(version, service: MediaService) -> MediaVersionOut:
+    return MediaVersionOut(
+        id=version.id, sha256=version.sha256, byte_size=version.byte_size,
+        media_type=version.media_type, width=version.width, height=version.height,
+        created_by=version.created_by, created_at=version.created_at,
+        variants=[
+            MediaVariantOut(
+                id=item.id, name=item.name, sha256=item.sha256,
+                byte_size=item.byte_size, media_type=item.media_type,
+                width=item.width, height=item.height,
+                url=service.variant_url(item),
+            )
+            for item in sorted(version.variants, key=lambda value: value.name)
+        ],
+    )
+
+
+def _media_asset_out(asset, service: MediaService) -> MediaAssetOut:
+    return MediaAssetOut(
+        id=asset.id, title=asset.title, created_by=asset.created_by,
+        created_at=asset.created_at, archived_at=asset.archived_at,
+        versions=[
+            _media_version_out(version, service)
+            for version in sorted(asset.versions, key=lambda value: value.created_at)
+        ],
+    )
 
 
 def _error_response(
@@ -191,6 +237,25 @@ def get_page_home(
         current_revision=RevisionOut.model_validate(head) if head else None)
 
 
+@router.get("/sites/{site_key}/entries/home-v2", response_model=EntryOut)
+def get_page_home_v2(
+    site_key: str,
+    principal: Principal = Depends(require_read),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        site, content_type, entry, head = service.get_page_home_v2_entry(
+            principal.org_id, site_key
+        )
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+    return _entry_out(site, content_type, entry, head)
+
+
 @router.post(
     "/sites/{site_key}/entries/site-settings/revisions",
     response_model=RevisionOut,
@@ -239,6 +304,140 @@ def create_page_home_revision(
         return _error_response(status_code=exc.status_code, code=exc.code,
             message=exc.message, request_id=request_id, details=exc.details)
     return RevisionOut.model_validate(revision)
+
+
+@router.post("/sites/{site_key}/entries/home-v2/revisions", response_model=RevisionOut)
+def create_page_home_v2_revision(
+    site_key: str, body: CreateOptionalBaseRevisionRequest,
+    principal: Principal = Depends(require_edit),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        _, _, _, revision = service.create_page_home_v2_revision(
+            org_id=principal.org_id, site_key=site_key, actor_sub=principal.sub,
+            base_revision_id=body.base_revision_id, payload=body.payload,
+            request_id=request_id,
+        )
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+    return RevisionOut.model_validate(revision)
+
+
+@router.get("/sites/{site_key}/promotions", response_model=list[EntryOut])
+def list_promotions(
+    site_key: str,
+    principal: Principal = Depends(require_read),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        site, content_type, rows = service.list_promotions(
+            principal.org_id, site_key
+        )
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+    return [_entry_out(site, content_type, entry, head) for entry, head in rows]
+
+
+@router.post("/sites/{site_key}/promotions", response_model=RevisionOut)
+def create_promotion(
+    site_key: str, body: CreateOptionalBaseRevisionRequest,
+    principal: Principal = Depends(require_edit),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    legacy_id = body.payload.get("id")
+    if isinstance(legacy_id, bool) or not isinstance(legacy_id, int):
+        return _error_response(
+            status_code=422, code="promotion_id_invalid",
+            message="Promotion payload requires an integer legacy id",
+            request_id=request_id,
+        )
+    try:
+        _, _, _, revision = service.create_promotion_revision(
+            org_id=principal.org_id, site_key=site_key, actor_sub=principal.sub,
+            legacy_id=legacy_id, base_revision_id=body.base_revision_id,
+            payload=body.payload, request_id=request_id,
+        )
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+    return RevisionOut.model_validate(revision)
+
+
+@router.get("/sites/{site_key}/promotions/{legacy_id}", response_model=EntryOut)
+def get_promotion(
+    site_key: str, legacy_id: int,
+    principal: Principal = Depends(require_read),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        site, content_type, entry, head = service.get_promotion_entry(
+            principal.org_id, site_key, legacy_id
+        )
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+    return _entry_out(site, content_type, entry, head)
+
+
+@router.post("/sites/{site_key}/promotions/{legacy_id}/revisions", response_model=RevisionOut)
+def create_promotion_revision(
+    site_key: str, legacy_id: int, body: CreateOptionalBaseRevisionRequest,
+    principal: Principal = Depends(require_edit),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        _, _, _, revision = service.create_promotion_revision(
+            org_id=principal.org_id, site_key=site_key, actor_sub=principal.sub,
+            legacy_id=legacy_id, base_revision_id=body.base_revision_id,
+            payload=body.payload, request_id=request_id,
+        )
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+    return RevisionOut.model_validate(revision)
+
+
+@router.post("/sites/{site_key}/promotions/{legacy_id}/archive", response_model=EntryOut)
+def archive_promotion(
+    site_key: str, legacy_id: int, body: ArchiveEntryRequest,
+    principal: Principal = Depends(require_edit),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        site, entry, head = service.archive_promotion(
+            org_id=principal.org_id, site_key=site_key, actor_sub=principal.sub,
+            legacy_id=legacy_id, expected_revision_id=body.expected_revision_id,
+            request_id=request_id,
+        )
+        content_type = service.content_types.get(
+            principal.org_id, site.id, "promotion", 1
+        )
+        if content_type is None:
+            raise ServiceError(404, "content_type_not_found", "promotion@1 not found")
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+    return _entry_out(site, content_type, entry, head)
 
 
 def _deliver_preview(preview, client: PreviewDeliveryClient, settings: Settings) -> JSONResponse:
@@ -330,7 +529,114 @@ def list_audit(
     return [AuditEventOut.model_validate(event) for event in events]
 
 
-def _release_out(release, item) -> ReleaseOut:
+@router.post("/sites/{site_key}/media/uploads", response_model=MediaUploadIntentOut)
+def create_media_upload(
+    site_key: str,
+    body: CreateMediaUploadRequest,
+    principal: Principal = Depends(require_edit),
+    service: MediaService = Depends(media_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        session, upload_url, upload_headers = service.create_upload_intent(
+            org_id=principal.org_id, site_key=site_key, actor_sub=principal.sub,
+            request_id=request_id, filename=body.filename, media_type=body.media_type,
+            byte_size=body.byte_size, sha256=body.sha256, title=body.title,
+        )
+    except ServiceError as exc:
+        return _error_response(status_code=exc.status_code, code=exc.code,
+                               message=exc.message, request_id=request_id, details=exc.details)
+    return MediaUploadIntentOut(
+        session_id=session.id, asset_id=session.asset_id, expires_at=session.expires_at,
+        upload_url=upload_url, upload_headers=upload_headers,
+    )
+
+
+@router.post("/sites/{site_key}/media/uploads/{session_id}/complete", response_model=MediaVersionOut)
+def complete_media_upload(
+    site_key: str,
+    session_id: uuid.UUID,
+    principal: Principal = Depends(require_edit),
+    service: MediaService = Depends(media_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        version = service.complete_upload(
+            org_id=principal.org_id, site_key=site_key, session_id=session_id,
+            actor_sub=principal.sub, request_id=request_id,
+        )
+    except ServiceError as exc:
+        return _error_response(status_code=exc.status_code, code=exc.code,
+                               message=exc.message, request_id=request_id, details=exc.details)
+    return _media_version_out(version, service)
+
+
+@router.get("/sites/{site_key}/media", response_model=list[MediaAssetOut])
+def list_media(
+    site_key: str,
+    principal: Principal = Depends(require_read),
+    service: MediaService = Depends(media_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        assets = service.list_assets(org_id=principal.org_id, site_key=site_key)
+    except ServiceError as exc:
+        return _error_response(status_code=exc.status_code, code=exc.code,
+                               message=exc.message, request_id=request_id, details=exc.details)
+    return [_media_asset_out(asset, service) for asset in assets]
+
+
+@router.get("/sites/{site_key}/media/{asset_id}", response_model=MediaAssetOut)
+def get_media(
+    site_key: str,
+    asset_id: uuid.UUID,
+    principal: Principal = Depends(require_read),
+    service: MediaService = Depends(media_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        asset = service.get_asset(org_id=principal.org_id, site_key=site_key, asset_id=asset_id)
+    except ServiceError as exc:
+        return _error_response(status_code=exc.status_code, code=exc.code,
+                               message=exc.message, request_id=request_id, details=exc.details)
+    return _media_asset_out(asset, service)
+
+
+@router.post("/sites/{site_key}/media/{asset_id}/archive", response_model=MediaAssetOut)
+def archive_media(
+    site_key: str,
+    asset_id: uuid.UUID,
+    principal: Principal = Depends(require_admin),
+    service: MediaService = Depends(media_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        asset = service.archive_asset(
+            org_id=principal.org_id, site_key=site_key, asset_id=asset_id,
+            actor_sub=principal.sub, request_id=request_id,
+        )
+    except ServiceError as exc:
+        return _error_response(status_code=exc.status_code, code=exc.code,
+                               message=exc.message, request_id=request_id, details=exc.details)
+    return _media_asset_out(asset, service)
+
+
+def _release_out(release, items) -> ReleaseOut:
+    if not isinstance(items, list):
+        items = [items]
+    revision_ids = {item.revision_id for item in items}
+    output_items = [
+        ReleaseItemOut(
+            content_type=entry["content_type"],
+            schema_version=entry["schema_version"],
+            entry_key=entry["entry_key"],
+            revision_id=uuid.UUID(entry["revision_id"]),
+        )
+        for entry in release.snapshot.get("entries", [])
+        if uuid.UUID(entry["revision_id"]) in revision_ids
+    ]
+    if not output_items:
+        raise RuntimeError(f"release {release.id} has no valid response items")
     return ReleaseOut(
         id=release.id,
         number=release.number,
@@ -338,7 +644,8 @@ def _release_out(release, item) -> ReleaseOut:
         environment=release.environment,
         manifest_checksum=release.manifest_checksum,
         rollback_of_id=release.rollback_of_id,
-        revision_id=item.revision_id,
+        revision_id=output_items[0].revision_id,
+        items=output_items,
         created_by=release.created_by,
         created_at=release.created_at,
         observed_at=release.observed_at,
@@ -362,7 +669,7 @@ def list_releases(
             request_id=request_id,
             details=exc.details,
         )
-    return [_release_out(release, item) for release, item in rows]
+    return [_release_out(release, items) for release, items in rows]
 
 
 @router.post("/sites/{site_key}/releases", response_model=ReleaseOut)
@@ -374,14 +681,35 @@ def create_release(
     request_id: str = Depends(request_id_dep),
 ):
     try:
-        release, item = service.create_page_home_release(
-            org_id=principal.org_id,
-            site_key=site_key,
-            actor_sub=principal.sub,
-            revision_id=body.revision_id,
-            expected_observed_release_id=body.expected_observed_release_id,
-            request_id=request_id,
-        )
+        if body.revision_id is not None:
+            if body.home_revision_id is not None or body.promotion_revision_ids is not None:
+                raise ServiceError(
+                    422, "release_request_invalid",
+                    "Use either revision_id or the Slice 05 bundle fields",
+                )
+            release, items = service.create_page_home_release(
+                org_id=principal.org_id,
+                site_key=site_key,
+                actor_sub=principal.sub,
+                revision_id=body.revision_id,
+                expected_observed_release_id=body.expected_observed_release_id,
+                request_id=request_id,
+            )
+        else:
+            if body.home_revision_id is None or body.promotion_revision_ids is None:
+                raise ServiceError(
+                    422, "release_request_invalid",
+                    "Bundle releases require home_revision_id and promotion_revision_ids",
+                )
+            release, items = service.create_bundle_release(
+                org_id=principal.org_id,
+                site_key=site_key,
+                actor_sub=principal.sub,
+                home_revision_id=body.home_revision_id,
+                promotion_revision_ids=body.promotion_revision_ids,
+                expected_observed_release_id=body.expected_observed_release_id,
+                request_id=request_id,
+            )
     except ServiceError as exc:
         return _error_response(
             status_code=exc.status_code,
@@ -390,7 +718,7 @@ def create_release(
             request_id=request_id,
             details=exc.details,
         )
-    return _release_out(release, item)
+    return _release_out(release, items)
 
 
 @router.post(
@@ -406,7 +734,7 @@ def rollback_release(
     request_id: str = Depends(request_id_dep),
 ):
     try:
-        release, item = service.rollback_release(
+        release, items = service.rollback_release(
             org_id=principal.org_id,
             site_key=site_key,
             actor_sub=principal.sub,
@@ -422,7 +750,7 @@ def rollback_release(
             request_id=request_id,
             details=exc.details,
         )
-    return _release_out(release, item)
+    return _release_out(release, items)
 
 
 @router.post(
@@ -437,7 +765,7 @@ def retry_release(
     request_id: str = Depends(request_id_dep),
 ):
     try:
-        release, item = service.retry_release(
+        release, items = service.retry_release(
             org_id=principal.org_id,
             site_key=site_key,
             actor_sub=principal.sub,
@@ -452,7 +780,7 @@ def retry_release(
             request_id=request_id,
             details=exc.details,
         )
-    return _release_out(release, item)
+    return _release_out(release, items)
 
 
 @router.get("/sites/{site_key}/deployment", response_model=DeploymentOut)

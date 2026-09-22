@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -268,6 +269,136 @@ class AuditEvent(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class MediaAsset(Base):
+    __tablename__ = "media_assets"
+    __table_args__ = (
+        UniqueConstraint("org_id", "id", name="uq_media_assets_org_id"),
+        UniqueConstraint("org_id", "site_id", "id", name="uq_media_assets_org_site_id"),
+        ForeignKeyConstraint(
+            ["org_id", "site_id"], ["site_refs.org_id", "site_refs.id"],
+            name="fk_media_assets_site_org", ondelete="RESTRICT",
+        ),
+        Index("ix_media_assets_org_site_created", "org_id", "site_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    site_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    versions: Mapped[list[MediaVersion]] = relationship(back_populates="asset")
+
+
+class MediaVersion(Base):
+    __tablename__ = "media_versions"
+    __table_args__ = (
+        CheckConstraint("byte_size > 0", name="ck_media_versions_size_positive"),
+        CheckConstraint("width > 0 AND height > 0", name="ck_media_versions_dimensions_positive"),
+        UniqueConstraint("org_id", "site_id", "asset_id", "sha256", name="uq_media_versions_asset_sha"),
+        UniqueConstraint("org_id", "site_id", "id", name="uq_media_versions_org_site_id"),
+        ForeignKeyConstraint(
+            ["org_id", "site_id", "asset_id"],
+            ["media_assets.org_id", "media_assets.site_id", "media_assets.id"],
+            name="fk_media_versions_asset_org_site", ondelete="RESTRICT",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    site_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    asset_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    media_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    original_key: Mapped[str] = mapped_column(String(1024), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    asset: Mapped[MediaAsset] = relationship(back_populates="versions")
+    variants: Mapped[list[MediaVariant]] = relationship(back_populates="version")
+
+
+class MediaVariant(Base):
+    __tablename__ = "media_variants"
+    __table_args__ = (
+        CheckConstraint("byte_size > 0", name="ck_media_variants_size_positive"),
+        CheckConstraint("width > 0 AND height > 0", name="ck_media_variants_dimensions_positive"),
+        UniqueConstraint("org_id", "site_id", "version_id", "name", name="uq_media_variants_version_name"),
+        UniqueConstraint("org_id", "site_id", "object_key", name="uq_media_variants_object_key"),
+        ForeignKeyConstraint(
+            ["org_id", "site_id", "version_id"],
+            ["media_versions.org_id", "media_versions.site_id", "media_versions.id"],
+            name="fk_media_variants_version_org_site", ondelete="RESTRICT",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    site_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    version_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    media_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    object_key: Mapped[str] = mapped_column(String(1024), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    version: Mapped[MediaVersion] = relationship(back_populates="variants")
+
+
+class MediaUploadSession(Base):
+    __tablename__ = "media_upload_sessions"
+    __table_args__ = (
+        CheckConstraint("declared_byte_size > 0", name="ck_media_upload_sessions_size_positive"),
+        CheckConstraint("status IN ('pending', 'completed', 'failed')", name="ck_media_upload_sessions_status"),
+        CheckConstraint(
+            "(status = 'completed' AND version_id IS NOT NULL AND completed_at IS NOT NULL AND failure_code IS NULL) OR "
+            "(status = 'failed' AND version_id IS NULL AND failure_code IS NOT NULL) OR "
+            "(status = 'pending' AND version_id IS NULL AND completed_at IS NULL AND failure_code IS NULL)",
+            name="ck_media_upload_sessions_state",
+        ),
+        UniqueConstraint(
+            "org_id", "site_id", "asset_id", "declared_sha256",
+            name="uq_media_upload_sessions_asset_sha",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "site_id", "asset_id"],
+            ["media_assets.org_id", "media_assets.site_id", "media_assets.id"],
+            name="fk_media_upload_sessions_asset_org_site", ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "site_id", "version_id"],
+            ["media_versions.org_id", "media_versions.site_id", "media_versions.id"],
+            name="fk_media_upload_sessions_version_org_site", ondelete="RESTRICT",
+        ),
+        Index("ix_media_upload_sessions_expiry", "status", "expires_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    site_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    asset_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    declared_media_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    declared_byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    declared_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    object_key: Mapped[str] = mapped_column(String(1024), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    version_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    failure_code: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 RELEASE_STATUSES = ("queued", "delivering", "succeeded", "failed", "unknown")

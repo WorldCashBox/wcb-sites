@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sites.worldcashbox.local/schemas/worldcashbox/page.home@2",
+  "title": "page.home@2",
+  "x-wcb-renderer-contract": "worldcashbox@2",
+  "x-wcb-route": "/",
+  "$defs": {
+    "mediaRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["asset_id", "version_id", "variant", "alt"],
+      "properties": {
+        "asset_id": {"type": "string", "format": "uuid"},
+        "version_id": {"type": "string", "format": "uuid"},
+        "variant": {"type": "string", "minLength": 1, "maxLength": 64},
+        "alt": {"type": "string", "minLength": 1, "maxLength": 240}
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["hero"],
+  "properties": {
+    "hero": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["eyebrow", "title_line_1", "title_line_2", "lead", "supporting_line", "primary_cta_label", "secondary_cta_label", "benefits", "media"],
+      "properties": {
+        "eyebrow": {"type": "string", "minLength": 1, "maxLength": 120},
+        "title_line_1": {"type": "string", "minLength": 1, "maxLength": 120},
+        "title_line_2": {"type": "string", "minLength": 1, "maxLength": 120},
+        "lead": {"type": "string", "minLength": 1, "maxLength": 280},
+        "supporting_line": {"type": "string", "minLength": 1, "maxLength": 280},
+        "primary_cta_label": {"type": "string", "minLength": 1, "maxLength": 80},
+        "secondary_cta_label": {"type": "string", "minLength": 1, "maxLength": 80},
+        "benefits": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "prefixItems": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["key", "text"],
+              "properties": {"key": {"const": "equipment_selection"}, "text": {"type": "string", "minLength": 1, "maxLength": 160}}
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["key", "text"],
+              "properties": {"key": {"const": "one_stop_solution"}, "text": {"type": "string", "minLength": 1, "maxLength": 160}}
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["key", "text"],
+              "properties": {"key": {"const": "turnkey_integration"}, "text": {"type": "string", "minLength": 1, "maxLength": 160}}
+            }
+          ],
+          "items": false
+        },
+        "media": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["left", "right"],
+          "properties": {
+            "left": {"$ref": "#/$defs/mediaRef"},
+            "right": {"$ref": "#/$defs/mediaRef"}
+          }
+        }
+      }
+    }
+  }
+}

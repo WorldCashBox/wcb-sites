@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { Field, StatusBanner } from '@/components/ui'
 import { ApiError, apiFetch } from '@/lib/api'
+import { MediaPicker, type MediaRef } from '@/components/media-picker'
 import {
   changedHeroFields,
   heroFieldValue,
@@ -15,14 +16,6 @@ import {
 type Revision = { id: string; number: number; payload: HeroPayload }
 type Entry = { current_revision: Revision | null }
 type State = 'loading' | 'ready' | 'saving' | 'saved' | 'error' | 'conflict'
-type Preview = {
-  id: string
-  revision_id: string
-  expires_at: string
-  delivery_status: 'delivered' | 'failed' | 'unknown'
-  preview_url: string | null
-  error_code: string | null
-}
 
 export function HeroEditor() {
   const [entry, setEntry] = useState<Entry | null>(null)
@@ -31,19 +24,27 @@ export function HeroEditor() {
   const [message, setMessage] = useState('')
   const [serverRevision, setServerRevision] = useState<Revision | null>(null)
   const [mergeChoices, setMergeChoices] = useState<MergeChoices>({})
-  const [preview, setPreview] = useState<Preview | null>(null)
-  const [previewBusy, setPreviewBusy] = useState(false)
-  const [previewMessage, setPreviewMessage] = useState('')
 
   async function load() {
     setState('loading')
     setMessage('')
-    setPreview(null)
     try {
-      const loaded = await apiFetch<Entry>('/api/v1/sites/worldcashbox/entries/home')
-      if (!loaded.current_revision) throw new Error('У page.home нет текущей revision.')
+      const loaded = await apiFetch<Entry>('/api/v1/sites/worldcashbox/entries/home-v2')
       setEntry(loaded)
-      setForm(loaded.current_revision.payload)
+      if (loaded.current_revision) {
+        setForm(loaded.current_revision.payload)
+      } else {
+        const legacy = await apiFetch<Entry>('/api/v1/sites/worldcashbox/entries/home')
+        if (!legacy.current_revision) throw new Error('У page.home@1 нет текущей revision.')
+        setForm({
+          ...structuredClone(legacy.current_revision.payload),
+          hero: {
+            ...structuredClone(legacy.current_revision.payload.hero),
+            media: { left: null, right: null },
+          },
+        })
+        setMessage('Текст перенесён из page.home@1. Выберите два изображения для первой revision v2.')
+      }
       setState('ready')
     } catch (error) {
       const err = error as Error & { body?: ApiError }
@@ -62,7 +63,7 @@ export function HeroEditor() {
     setState('conflict')
     setMessage('Получаем текущую серверную revision; локальный черновик сохранён.')
     try {
-      const latest = await apiFetch<Entry>('/api/v1/sites/worldcashbox/entries/home')
+      const latest = await apiFetch<Entry>('/api/v1/sites/worldcashbox/entries/home-v2')
       if (!latest.current_revision) throw new Error('У page.home нет текущей revision.')
       setEntry(latest)
       setServerRevision(latest.current_revision)
@@ -93,8 +94,6 @@ export function HeroEditor() {
   }
 
   function setText(path: string, value: string) {
-    setPreview(null)
-    setPreviewMessage('')
     setForm((current) => {
       if (!current) return current
       const next = structuredClone(current)
@@ -115,16 +114,25 @@ export function HeroEditor() {
     })
   }
 
+  function setMedia(side: 'left' | 'right', value: MediaRef | null) {
+    setForm((current) => {
+      if (!current) return current
+      const next = structuredClone(current)
+      next.hero.media ||= { left: null, right: null }
+      next.hero.media[side] = value
+      return next
+    })
+  }
+
   async function save(event: FormEvent) {
     event.preventDefault()
-    if (state === 'conflict' || state === 'saving' || !entry?.current_revision || !form) return
+    if (state === 'conflict' || state === 'saving' || !entry || !form) return
     setState('saving')
     setMessage('')
-    setPreview(null)
     try {
-      const revision = await apiFetch<Revision>('/api/v1/sites/worldcashbox/entries/home/revisions', {
+      const revision = await apiFetch<Revision>('/api/v1/sites/worldcashbox/entries/home-v2/revisions', {
         method: 'POST',
-        body: JSON.stringify({ base_revision_id: entry.current_revision.id, payload: form }),
+        body: JSON.stringify({ base_revision_id: entry.current_revision?.id || null, payload: form }),
       })
       setEntry({ current_revision: revision })
       setForm(revision.payload)
@@ -143,36 +151,11 @@ export function HeroEditor() {
     }
   }
 
-  async function openPreview(retryId?: string) {
-    if (!entry?.current_revision || !form || previewBusy) return
-    if (JSON.stringify(form) !== JSON.stringify(entry.current_revision.payload)) return
-    setPreviewBusy(true)
-    setPreviewMessage('Готовим предпросмотр на сайте…')
-    try {
-      const path = retryId
-        ? `/api/v1/sites/worldcashbox/previews/${retryId}/deliver`
-        : '/api/v1/sites/worldcashbox/previews'
-      const result = await apiFetch<Preview>(path, {
-        method: 'POST',
-        ...(!retryId ? { body: JSON.stringify({ revision_id: entry.current_revision.id }) } : {}),
-      })
-      setPreview(result)
-      setPreviewMessage(result.delivery_status === 'delivered'
-        ? 'Снимок доставлен. Откройте ссылку ниже; она действует 10 минут.'
-        : 'Сайт не подтвердил предпросмотр. Публичная страница не изменилась; можно повторить доставку этого же снимка.')
-    } catch (error) {
-      const err = error as Error & { body?: ApiError }
-      setPreviewMessage(err.body?.error?.message || err.message || 'Не удалось подготовить предпросмотр.')
-    } finally {
-      setPreviewBusy(false)
-    }
-  }
-
   return (
     <section style={{ marginTop: 40 }} aria-labelledby="hero-editor-heading">
       <h2 id="hero-editor-heading" style={{ fontSize: 20, marginBottom: 8 }}>Главная · hero</h2>
       <p style={{ color: '#445466', marginTop: 0 }}>
-        Редактируется только текст. Изображения, порядок блоков и действия кнопок зафиксированы.
+        Текст сохраняется вместе с двумя неизменяемыми ссылками на готовые варианты медиа.
       </p>
       {state === 'loading' && <StatusBanner tone="info">Загрузка hero…</StatusBanner>}
       {state === 'saving' && <StatusBanner tone="info">Сохранение hero…</StatusBanner>}
@@ -219,47 +202,24 @@ export function HeroEditor() {
           {form.hero.benefits.map((benefit) => (
             <Field key={benefit.key} label={`hero.benefits.${benefit.key}.text (ключ и позиция закреплены)`} value={benefit.text} onChange={(v) => setText(`benefits.${benefit.key}`, v)} />
           ))}
+          <MediaPicker
+            label="hero.media.left"
+            value={form.hero.media?.left || null}
+            onChange={(value) => setMedia('left', value)}
+          />
+          <MediaPicker
+            label="hero.media.right"
+            value={form.hero.media?.right || null}
+            onChange={(value) => setMedia('right', value)}
+          />
           <button type="submit" style={buttonStyle} disabled={state === 'saving' || state === 'conflict'}>
             {state === 'conflict' ? 'Сначала разрешите конфликт' : 'Сохранить новую revision hero'}
           </button>
         </form>
       )}
-      {entry?.current_revision && form && (
-        <div style={{ marginTop: 16 }}>
-          <button type="button" style={buttonStyle}
-            disabled={previewBusy || state === 'saving' || state === 'conflict' ||
-              JSON.stringify(form) !== JSON.stringify(entry.current_revision.payload)}
-            onClick={() => void openPreview()}>
-            {previewBusy ? 'Готовим предпросмотр…' : `Предпросмотр revision #${entry.current_revision.number}`}
-          </button>
-          {JSON.stringify(form) !== JSON.stringify(entry.current_revision.payload) && (
-            <p style={{ color: '#445466' }}>Сначала сохраните изменения текста.</p>
-          )}
-          {previewMessage && (
-            <StatusBanner tone={preview?.delivery_status === 'delivered' ? 'success' : 'warning'}>
-              {previewMessage}
-              {preview?.delivery_status === 'delivered' && preview.preview_url && (
-                <p style={{ margin: '8px 0 0' }}>
-                  <a href={preview.preview_url} target="_blank" rel="noopener noreferrer"
-                    referrerPolicy="no-referrer">Открыть предпросмотр</a>
-                  {' '}· revision #{entry.current_revision.number} · до{' '}
-                  <time dateTime={preview.expires_at}>
-                    {new Date(preview.expires_at).toLocaleTimeString('ru-RU', {
-                      hour: '2-digit', minute: '2-digit',
-                    })}
-                  </time>
-                </p>
-              )}
-              {preview && preview.delivery_status !== 'delivered' && (
-                <button type="button" disabled={previewBusy}
-                  onClick={() => void openPreview(preview.id)} style={{ marginTop: 8 }}>
-                  Повторить доставку
-                </button>
-              )}
-            </StatusBanner>
-          )}
-        </div>
-      )}
+      <p style={{ color: '#445466' }}>
+        Предпросмотр и production release остаются на page.home@1 до отдельного cutover.
+      </p>
     </section>
   )
 }
