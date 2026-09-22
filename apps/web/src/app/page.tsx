@@ -17,6 +17,9 @@ import { Field, PageShell, StatusBanner } from '@/components/ui'
 import { HeroEditor } from '@/components/hero-editor'
 import { PromotionsEditor } from '@/components/promotions-editor'
 import { ReleasePanel } from '@/components/release-panel'
+import { TaxonomyEditor } from '@/components/taxonomy-editor'
+import { ProductsEditor } from '@/components/products-editor'
+import { CatalogReleasePanel } from '@/components/catalog-release-panel'
 
 type UiState =
   | 'loading'
@@ -328,7 +331,10 @@ export default function HomePage() {
       )}
       <HeroEditor />
       <PromotionsEditor />
+      <TaxonomyEditor />
+      <ProductsEditor />
       <ReleasePanel />
+      <CatalogReleasePanel />
     </PageShell>
   )
 }

@@ -24,6 +24,7 @@ from app.schemas import (
     AuditEventOut,
     ArchiveEntryRequest,
     ContentTypeOut,
+    CreateCatalogReleaseRequest,
     CreateOptionalBaseRevisionRequest,
     CreateReleaseRequest,
     CreateRevisionRequest,
@@ -41,6 +42,8 @@ from app.schemas import (
     RollbackReleaseRequest,
     RevisionOut,
     PreviewOut,
+    SbisSyncOut,
+    SbisSyncRequest,
     SiteOut,
     CreateMediaUploadRequest,
     MediaAssetOut,
@@ -440,6 +443,354 @@ def archive_promotion(
     return _entry_out(site, content_type, entry, head)
 
 
+@router.get("/sites/{site_key}/catalog/taxonomy", response_model=EntryOut)
+def get_catalog_taxonomy(
+    site_key: str,
+    principal: Principal = Depends(require_read),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        site, content_type, entry, head = service.get_catalog_taxonomy(
+            principal.org_id, site_key
+        )
+        return _entry_out(site, content_type, entry, head)
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+
+
+@router.post("/sites/{site_key}/catalog/taxonomy/revisions", response_model=RevisionOut)
+def create_catalog_taxonomy_revision(
+    site_key: str,
+    body: CreateOptionalBaseRevisionRequest,
+    principal: Principal = Depends(require_edit),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        _, _, _, revision = service.create_catalog_taxonomy_revision(
+            org_id=principal.org_id,
+            site_key=site_key,
+            actor_sub=principal.sub,
+            base_revision_id=body.base_revision_id,
+            payload=body.payload,
+            request_id=request_id,
+        )
+        return RevisionOut.model_validate(revision)
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+
+
+@router.get("/sites/{site_key}/products", response_model=list[EntryOut])
+def list_products(
+    site_key: str,
+    principal: Principal = Depends(require_read),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        site, content_type, rows = service.list_products(principal.org_id, site_key)
+        return [_entry_out(site, content_type, entry, head) for entry, head in rows]
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+
+
+@router.post("/sites/{site_key}/products", response_model=RevisionOut)
+def create_product(
+    site_key: str,
+    body: CreateOptionalBaseRevisionRequest,
+    principal: Principal = Depends(require_edit),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    product_id = body.payload.get("id")
+    if not isinstance(product_id, str):
+        return _error_response(
+            status_code=422, code="product_id_invalid",
+            message="Product payload must include a string id", request_id=request_id,
+        )
+    try:
+        _, _, _, revision = service.create_product_revision(
+            org_id=principal.org_id,
+            site_key=site_key,
+            actor_sub=principal.sub,
+            product_id=product_id,
+            base_revision_id=body.base_revision_id,
+            payload=body.payload,
+            request_id=request_id,
+        )
+        return RevisionOut.model_validate(revision)
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+
+
+@router.post("/sites/{site_key}/products/sbis-sync", response_model=SbisSyncOut)
+def sbis_sync_products(
+    site_key: str,
+    body: SbisSyncRequest,
+    principal: Principal = Depends(require_edit),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        result = service.sbis_sync_products(
+            org_id=principal.org_id,
+            site_key=site_key,
+            actor_sub=principal.sub,
+            items=body.items,
+            request_id=request_id,
+        )
+        return SbisSyncOut(**result)
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+
+
+@router.get("/sites/{site_key}/products/{product_id}", response_model=EntryOut)
+def get_product(
+    site_key: str,
+    product_id: str,
+    principal: Principal = Depends(require_read),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        site, content_type, entry, head = service.get_product_entry(
+            principal.org_id, site_key, product_id
+        )
+        return _entry_out(site, content_type, entry, head)
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+
+
+@router.post("/sites/{site_key}/products/{product_id}/revisions", response_model=RevisionOut)
+def create_product_revision(
+    site_key: str,
+    product_id: str,
+    body: CreateOptionalBaseRevisionRequest,
+    principal: Principal = Depends(require_edit),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        _, _, _, revision = service.create_product_revision(
+            org_id=principal.org_id,
+            site_key=site_key,
+            actor_sub=principal.sub,
+            product_id=product_id,
+            base_revision_id=body.base_revision_id,
+            payload=body.payload,
+            request_id=request_id,
+        )
+        return RevisionOut.model_validate(revision)
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+
+
+@router.post("/sites/{site_key}/products/{product_id}/archive", response_model=EntryOut)
+def archive_product(
+    site_key: str,
+    product_id: str,
+    body: ArchiveEntryRequest,
+    principal: Principal = Depends(require_edit),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        site, entry, head = service.archive_product(
+            org_id=principal.org_id,
+            site_key=site_key,
+            actor_sub=principal.sub,
+            product_id=product_id,
+            expected_revision_id=body.expected_revision_id,
+            request_id=request_id,
+        )
+        content_type = service.content_types.get(
+            principal.org_id, site.id, "product", 1
+        )
+        if content_type is None:
+            raise ServiceError(404, "content_type_not_found", "product@1 not found")
+        return _entry_out(site, content_type, entry, head)
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+
+
+@router.get("/sites/{site_key}/catalog/releases", response_model=list[ReleaseOut])
+def list_catalog_releases(
+    site_key: str,
+    principal: Principal = Depends(require_read),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        rows = service.list_releases(principal.org_id, site_key, stream="catalog")
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+    return [_release_out(release, items) for release, items in rows]
+
+
+@router.post("/sites/{site_key}/catalog/releases", response_model=ReleaseOut)
+def create_catalog_release(
+    site_key: str,
+    body: CreateCatalogReleaseRequest,
+    principal: Principal = Depends(require_publish),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        release, items = service.create_catalog_release(
+            org_id=principal.org_id,
+            site_key=site_key,
+            actor_sub=principal.sub,
+            expected_observed_release_id=body.expected_observed_release_id,
+            request_id=request_id,
+        )
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+    return _release_out(release, items)
+
+
+@router.post(
+    "/sites/{site_key}/catalog/releases/{release_id}/rollback",
+    response_model=ReleaseOut,
+)
+def rollback_catalog_release(
+    site_key: str,
+    release_id: uuid.UUID,
+    body: RollbackReleaseRequest,
+    principal: Principal = Depends(require_rollback),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        target = service.releases.get_by_id(
+            principal.org_id,
+            service._require_release_site(principal.org_id, site_key).id,
+            release_id,
+        )
+        if target is None or getattr(target, "stream", "content") != "catalog":
+            raise ServiceError(404, "release_not_found", "Catalog release not found")
+        release, items = service.rollback_release(
+            org_id=principal.org_id,
+            site_key=site_key,
+            actor_sub=principal.sub,
+            target_release_id=release_id,
+            expected_observed_release_id=body.expected_observed_release_id,
+            request_id=request_id,
+        )
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+    return _release_out(release, items)
+
+
+@router.post(
+    "/sites/{site_key}/catalog/releases/{release_id}/retry",
+    response_model=ReleaseOut,
+)
+def retry_catalog_release(
+    site_key: str,
+    release_id: uuid.UUID,
+    principal: Principal = Depends(require_publish),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        target = service.releases.get_by_id(
+            principal.org_id,
+            service._require_release_site(principal.org_id, site_key).id,
+            release_id,
+        )
+        if target is None or getattr(target, "stream", "content") != "catalog":
+            raise ServiceError(404, "release_not_found", "Catalog release not found")
+        release, items = service.retry_release(
+            org_id=principal.org_id,
+            site_key=site_key,
+            actor_sub=principal.sub,
+            release_id=release_id,
+            request_id=request_id,
+        )
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+    return _release_out(release, items)
+
+
+@router.get("/sites/{site_key}/catalog/deployment", response_model=DeploymentOut)
+def get_catalog_deployment(
+    site_key: str,
+    principal: Principal = Depends(require_read),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        _, environment, desired, observed, sync_state = service.get_deployment(
+            principal.org_id, site_key, stream="catalog"
+        )
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+    return DeploymentOut(
+        desired=(
+            DesiredReleaseOut(
+                id=desired.id,
+                number=desired.number,
+                status=desired.status,
+                manifest_checksum=desired.manifest_checksum,
+                created_at=desired.created_at,
+            )
+            if desired is not None
+            else None
+        ),
+        observed=(
+            ObservedDeploymentOut(
+                release_id=observed.release_id,
+                manifest_checksum=observed.manifest_checksum,
+                observed_at=observed.observed_at,
+            )
+            if observed is not None
+            else None
+        ),
+        sync_state=sync_state,
+        environment=environment,
+    )
+
+
 def _deliver_preview(preview, client: PreviewDeliveryClient, settings: Settings) -> JSONResponse:
     try:
         client.deliver(preview.snapshot)
@@ -642,6 +993,7 @@ def _release_out(release, items) -> ReleaseOut:
         number=release.number,
         status=release.status,
         environment=release.environment,
+        stream=getattr(release, "stream", "content") or "content",
         manifest_checksum=release.manifest_checksum,
         rollback_of_id=release.rollback_of_id,
         revision_id=output_items[0].revision_id,

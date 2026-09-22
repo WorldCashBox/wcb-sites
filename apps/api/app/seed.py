@@ -15,7 +15,9 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.models import ContentType, Entry, Revision, SiteRef
 from app.security import (
+    load_catalog_taxonomy_schema,
     load_page_home_schema,
+    load_product_schema,
     load_promotion_schema,
     load_site_settings_schema,
 )
@@ -126,6 +128,27 @@ PROMOTION_UI_SCHEMA = {
     "read_only": {"id": True},
 }
 
+CATALOG_TAXONOMY_UI_SCHEMA = {
+    "renderer_contract": "worldcashbox-catalog@1",
+    "order": ["categories"],
+    "widgets": {"categories": "taxonomy_editor"},
+}
+
+PRODUCT_UI_SCHEMA = {
+    "renderer_contract": "worldcashbox-catalog@1",
+    "order": [
+        "id", "name", "category", "subcategory", "price", "description",
+        "features", "specifications", "gallery", "sbisId", "stock", "inStock",
+    ],
+    "widgets": {
+        "id": "text", "name": "text", "category": "text", "subcategory": "text",
+        "price": "number", "description": "textarea", "features": "string_list",
+        "specifications": "key_value", "gallery": "media_gallery",
+        "sbisId": "text", "stock": "number", "inStock": "boolean",
+    },
+    "read_only": {"id": True},
+}
+
 PAGE_HOME_DEFAULT_PAYLOAD = {
     "hero": {
         "eyebrow": "Инновационные решения для бизнеса",
@@ -202,6 +225,26 @@ def seed(session=None) -> dict[str, str]:
             db, site, key="promotion", schema_version=1,
             schema=load_promotion_schema(), ui_schema=PROMOTION_UI_SCHEMA,
         )
+        taxonomy_type, taxonomy_checksum = _register_content_type(
+            db, site, key="catalog.taxonomy", schema_version=1,
+            schema=load_catalog_taxonomy_schema(), ui_schema=CATALOG_TAXONOMY_UI_SCHEMA,
+        )
+        taxonomy_entry = db.scalars(select(Entry).where(
+            Entry.org_id == SEED_ORG_ID, Entry.site_id == site.id,
+            Entry.content_type_id == taxonomy_type.id, Entry.entry_key == "catalog:taxonomy",
+            Entry.archived_at.is_(None),
+        )).first()
+        if taxonomy_entry is None:
+            taxonomy_entry = Entry(
+                id=uuid.uuid4(), org_id=SEED_ORG_ID, site_id=site.id,
+                content_type_id=taxonomy_type.id, entry_key="catalog:taxonomy",
+            )
+            db.add(taxonomy_entry)
+            db.flush()
+        product_type, product_checksum = _register_content_type(
+            db, site, key="product", schema_version=1,
+            schema=load_product_schema(), ui_schema=PRODUCT_UI_SCHEMA,
+        )
 
         if own_session:
             db.commit()
@@ -222,6 +265,11 @@ def seed(session=None) -> dict[str, str]:
             "page_home_v2_schema_checksum": home_v2_checksum,
             "promotion_content_type_id": str(promotion_type.id),
             "promotion_schema_checksum": promotion_checksum,
+            "catalog_taxonomy_content_type_id": str(taxonomy_type.id),
+            "catalog_taxonomy_entry_id": str(taxonomy_entry.id),
+            "catalog_taxonomy_schema_checksum": taxonomy_checksum,
+            "product_content_type_id": str(product_type.id),
+            "product_schema_checksum": product_checksum,
         }
     finally:
         if own_session:

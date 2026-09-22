@@ -215,6 +215,7 @@ class ReleaseRepository:
         site_id: uuid.UUID,
         environment: str,
         *,
+        stream: str = "content",
         limit: int = 50,
     ) -> list[Release]:
         stmt = (
@@ -223,6 +224,7 @@ class ReleaseRepository:
                 Release.org_id == org_id,
                 Release.site_id == site_id,
                 Release.environment == environment,
+                Release.stream == stream,
             )
             .order_by(Release.number.desc())
             .limit(limit)
@@ -240,7 +242,12 @@ class ReleaseRepository:
         return self.db.scalars(stmt).first()
 
     def get_latest(
-        self, org_id: str, site_id: uuid.UUID, environment: str
+        self,
+        org_id: str,
+        site_id: uuid.UUID,
+        environment: str,
+        *,
+        stream: str = "content",
     ) -> Release | None:
         stmt = (
             select(Release)
@@ -248,6 +255,7 @@ class ReleaseRepository:
                 Release.org_id == org_id,
                 Release.site_id == site_id,
                 Release.environment == environment,
+                Release.stream == stream,
             )
             .order_by(Release.number.desc())
             .limit(1)
@@ -255,7 +263,12 @@ class ReleaseRepository:
         return self.db.scalars(stmt).first()
 
     def next_number(
-        self, org_id: str, site_id: uuid.UUID, environment: str
+        self,
+        org_id: str,
+        site_id: uuid.UUID,
+        environment: str,
+        *,
+        stream: str = "content",
     ) -> int:
         from sqlalchemy import func
 
@@ -264,6 +277,7 @@ class ReleaseRepository:
                 Release.org_id == org_id,
                 Release.site_id == site_id,
                 Release.environment == environment,
+                Release.stream == stream,
             )
         )
         return int(current or 0) + 1
@@ -281,12 +295,14 @@ class ReleaseRepository:
         manifest_checksum: str,
         rollback_of_id: uuid.UUID | None,
         created_by: str,
+        stream: str = "content",
     ) -> Release:
         release = Release(
             id=release_id,
             org_id=org_id,
             site_id=site_id,
             environment=environment,
+            stream=stream,
             number=number,
             status=status,
             snapshot=snapshot,
@@ -371,11 +387,17 @@ class ObservedDeploymentRepository:
         self.db = db
 
     def get(
-        self, org_id: str, site_id: uuid.UUID, environment: str
+        self,
+        org_id: str,
+        site_id: uuid.UUID,
+        environment: str,
+        *,
+        stream: str = "content",
     ) -> ObservedDeployment | None:
         stmt = select(ObservedDeployment).where(
             ObservedDeployment.org_id == org_id,
             ObservedDeployment.site_id == site_id,
             ObservedDeployment.environment == environment,
+            ObservedDeployment.stream == stream,
         )
         return self.db.scalars(stmt).first()

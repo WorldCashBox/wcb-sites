@@ -240,7 +240,7 @@ def test_matching_acknowledgement_marks_success_and_observed(db_session, seeded_
     event = _outbox_for(db_session, release.id)
     attempt = db_session.scalar(select(DeliveryAttempt))
     observed = db_session.get(
-        ObservedDeployment, (release.org_id, release.site_id, release.environment)
+        ObservedDeployment, (release.org_id, release.site_id, release.environment, "content")
     )
     audit = db_session.scalar(
         select(AuditEvent).where(AuditEvent.action == "release.deliver")
@@ -285,7 +285,7 @@ def test_mismatched_ack_does_not_succeed(db_session, seeded_db):
     assert attempt.status == "failed"
     assert attempt.error_code == "release_bad_acknowledgement"
     assert db_session.get(
-        ObservedDeployment, (release.org_id, release.site_id, release.environment)
+        ObservedDeployment, (release.org_id, release.site_id, release.environment, "content")
     ) is None
 
 
@@ -770,7 +770,7 @@ def test_unknown_retry_supersedes_pending_and_blocks_old_claim(
         assert events[0].status == "superseded"
         assert events[1].status == "completed"
         observed = finish_db.get(
-            ObservedDeployment, (release.org_id, release.site_id, release.environment)
+            ObservedDeployment, (release.org_id, release.site_id, release.environment, "content")
         )
         assert observed is not None
         assert observed.release_id == release_id
@@ -1085,7 +1085,7 @@ def test_late_success_after_reclaim_cannot_corrupt_failure_path(
             )
         )
         observed = verify.get(
-            ObservedDeployment, (release.org_id, release.site_id, release.environment)
+            ObservedDeployment, (release.org_id, release.site_id, release.environment, "content")
         )
         success_audits = verify.scalar(
             select(func.count())
@@ -1179,7 +1179,7 @@ def test_late_failure_after_reclaim_success_is_ignored(prepared_database, seeded
         )
         attempt1 = verify.get(DeliveryAttempt, attempt_a_id)
         attempt2 = verify.get(DeliveryAttempt, attempt_b_id)
-        observed = verify.get(ObservedDeployment, (org_id, site_id, environment))
+        observed = verify.get(ObservedDeployment, (org_id, site_id, environment, "content"))
         assert release.status == "succeeded"
         assert event.status == "completed"
         assert event.attempts == 2

@@ -59,15 +59,17 @@ def _create_release(client, revision_id: str, *, expected=None, role="admin"):
 def _mark_succeeded_and_observe(db_session, release: Release) -> ObservedDeployment:
     release.status = "succeeded"
     release.observed_at = datetime.now(timezone.utc)
+    stream = getattr(release, "stream", "content") or "content"
     observed = db_session.get(
         ObservedDeployment,
-        (release.org_id, release.site_id, release.environment),
+        (release.org_id, release.site_id, release.environment, stream),
     )
     if observed is None:
         observed = ObservedDeployment(
             org_id=release.org_id,
             site_id=release.site_id,
             environment=release.environment,
+            stream=stream,
             release_id=release.id,
             manifest_checksum=release.manifest_checksum,
             observed_at=release.observed_at,

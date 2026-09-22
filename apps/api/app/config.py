@@ -52,6 +52,12 @@ class Settings(BaseSettings):
     release_snapshot_max_bytes: int = Field(
         default=1_048_576, ge=16_384, le=10_485_760
     )
+    release_catalog_snapshot_max_bytes: int = Field(
+        default=10_485_760, ge=1_048_576, le=20_971_520
+    )
+    release_catalog_delivery_secret: str = ""
+    release_catalog_receive_path: str = "/api/cms-catalog-release/receive"
+    release_catalog_deployment_path: str = "/api/cms-catalog-release/deployment"
 
     media_s3_endpoint_url: str = ""
     media_s3_region: str = ""
@@ -134,6 +140,32 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "RELEASE_DELIVERY_SECRET must be distinct from PREVIEW_DELIVERY_SECRET"
             )
+        catalog_secret = self.release_catalog_delivery_secret.strip()
+        if catalog_secret:
+            if len(catalog_secret) < 32:
+                raise RuntimeError(
+                    "RELEASE_CATALOG_DELIVERY_SECRET must be at least 32 characters"
+                )
+            if catalog_secret == self.release_delivery_secret.strip():
+                raise RuntimeError(
+                    "RELEASE_CATALOG_DELIVERY_SECRET must be distinct from "
+                    "RELEASE_DELIVERY_SECRET"
+                )
+            if (
+                self.preview_delivery_secret.strip()
+                and catalog_secret == self.preview_delivery_secret.strip()
+            ):
+                raise RuntimeError(
+                    "RELEASE_CATALOG_DELIVERY_SECRET must be distinct from "
+                    "PREVIEW_DELIVERY_SECRET"
+                )
+        for path_name, path_value in (
+            ("RELEASE_CATALOG_RECEIVE_PATH", self.release_catalog_receive_path),
+            ("RELEASE_CATALOG_DEPLOYMENT_PATH", self.release_catalog_deployment_path),
+        ):
+            value = path_value.strip()
+            if not value.startswith("/") or "://" in value or ".." in value:
+                raise RuntimeError(f"{path_name} must be an absolute URL path")
 
         if self.media_public_base_url.strip():
             media_url = urlsplit(self.media_public_base_url.strip())
@@ -178,10 +210,30 @@ class Settings(BaseSettings):
                 "RELEASE_DELIVERY_SECRET must be at least 32 characters"
             )
 
+        catalog_secret = self.release_catalog_delivery_secret.strip()
+        if not catalog_secret:
+            raise RuntimeError(
+                "RELEASE_CATALOG_DELIVERY_SECRET is required for the release worker"
+            )
+        if len(catalog_secret) < 32:
+            raise RuntimeError(
+                "RELEASE_CATALOG_DELIVERY_SECRET must be at least 32 characters"
+            )
+        if catalog_secret == secret:
+            raise RuntimeError(
+                "RELEASE_CATALOG_DELIVERY_SECRET must be distinct from "
+                "RELEASE_DELIVERY_SECRET"
+            )
+
         preview = self.preview_delivery_secret.strip()
         if preview and secret == preview:
             raise RuntimeError(
                 "RELEASE_DELIVERY_SECRET must be distinct from PREVIEW_DELIVERY_SECRET"
+            )
+        if preview and catalog_secret == preview:
+            raise RuntimeError(
+                "RELEASE_CATALOG_DELIVERY_SECRET must be distinct from "
+                "PREVIEW_DELIVERY_SECRET"
             )
 
         release_url = urlsplit(self.release_site_origin.strip())

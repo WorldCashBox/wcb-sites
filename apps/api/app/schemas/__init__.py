@@ -144,6 +144,7 @@ class ReleaseOut(BaseModel):
     number: int
     status: str
     environment: str
+    stream: str = "content"
     manifest_checksum: str
     rollback_of_id: uuid.UUID | None
     revision_id: uuid.UUID
@@ -151,6 +152,36 @@ class ReleaseOut(BaseModel):
     created_by: str
     created_at: datetime
     observed_at: datetime | None = None
+
+
+class CreateCatalogReleaseRequest(BaseModel):
+    expected_observed_release_id: uuid.UUID | None = None
+
+
+class SbisSyncItem(BaseModel):
+    id: str
+    name: str | None = None
+    price: float | None = None
+    stock: int | None = None
+    inStock: bool | None = None
+    priceUpdatedAt: str | None = None
+    stockUpdatedAt: str | None = None
+    sbisId: str | int | None = None
+    sbisPriceListId: int | None = None
+    sbisWarehouseId: int | None = None
+
+    model_config = ConfigDict(extra="allow")
+
+
+class SbisSyncRequest(BaseModel):
+    items: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class SbisSyncOut(BaseModel):
+    updated: int
+    unchanged: int
+    missing: int
+    revision_ids: list[str] = Field(default_factory=list)
 
 
 class DesiredReleaseOut(BaseModel):

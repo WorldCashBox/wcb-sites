@@ -23,6 +23,8 @@ from app.models import (
     OUTBOX_TOPIC_RELEASE_DELIVER,
     PreviewSnapshot,
     RELEASE_ENVIRONMENT_PRODUCTION,
+    RELEASE_STREAM_CATALOG,
+    RELEASE_STREAM_CONTENT,
     Release,
     ReleaseItem,
     release_delivery_key,
@@ -53,6 +55,15 @@ PAGE_HOME_SCHEMA_VERSION = 1
 PAGE_HOME_V2_SCHEMA_VERSION = 2
 PROMOTION_CONTENT_TYPE = "promotion"
 PROMOTION_SCHEMA_VERSION = 1
+CATALOG_TAXONOMY_CONTENT_TYPE = "catalog.taxonomy"
+CATALOG_TAXONOMY_ENTRY_KEY = "catalog:taxonomy"
+CATALOG_TAXONOMY_SCHEMA_VERSION = 1
+PRODUCT_CONTENT_TYPE = "product"
+PRODUCT_SCHEMA_VERSION = 1
+RENDERER_CONTRACT_V1 = "worldcashbox@1"
+RENDERER_CONTRACT_V2 = "worldcashbox@2"
+RENDERER_CONTRACT_CATALOG = "worldcashbox-catalog@1"
+PRODUCT_ID_RE = re.compile(r"^[A-Za-z0-9._:-]+$")
 
 
 class ServiceError(Exception):
@@ -270,6 +281,295 @@ class SitesService:
         self.db.refresh(locked)
         return site, locked, head
 
+    def get_catalog_taxonomy(self, org_id: str, site_key: str):
+        site, content_type, entry = self._resolve_entry(
+            org_id,
+            site_key,
+            CATALOG_TAXONOMY_CONTENT_TYPE,
+            CATALOG_TAXONOMY_SCHEMA_VERSION,
+            CATALOG_TAXONOMY_ENTRY_KEY,
+            "catalog.taxonomy",
+        )
+        return site, content_type, entry, self.revisions.get_head(org_id, entry.id)
+
+    def create_catalog_taxonomy_revision(
+        self,
+        *,
+        org_id: str,
+        site_key: str,
+        actor_sub: str,
+        base_revision_id: uuid.UUID | None,
+        payload: dict[str, Any],
+        request_id: str,
+    ):
+        return self._create_revision(
+            org_id=org_id,
+            site_key=site_key,
+            actor_sub=actor_sub,
+            base_revision_id=base_revision_id,
+            payload=payload,
+            request_id=request_id,
+            content_type_key=CATALOG_TAXONOMY_CONTENT_TYPE,
+            schema_version=CATALOG_TAXONOMY_SCHEMA_VERSION,
+            entry_key=CATALOG_TAXONOMY_ENTRY_KEY,
+            label="catalog.taxonomy",
+            validate_media=False,
+            allow_initial=True,
+        )
+
+    def list_products(self, org_id: str, site_key: str):
+        site = self._require_site(org_id, site_key)
+        content_type = self.content_types.get(
+            org_id, site.id, PRODUCT_CONTENT_TYPE, PRODUCT_SCHEMA_VERSION
+        )
+        if content_type is None:
+            raise ServiceError(
+                404, "content_type_not_found", "product@1 is not configured for this site"
+            )
+        entries = list(
+            self.db.scalars(
+                select(Entry).where(
+                    Entry.org_id == org_id,
+                    Entry.site_id == site.id,
+                    Entry.content_type_id == content_type.id,
+                    Entry.archived_at.is_(None),
+                )
+            ).all()
+        )
+        rows = [(entry, self.revisions.get_head(org_id, entry.id)) for entry in entries]
+        return site, content_type, sorted(rows, key=lambda row: row[0].entry_key)
+
+    def get_product(self, org_id: str, site_key: str, product_id: str):
+        if not PRODUCT_ID_RE.fullmatch(product_id):
+            raise ServiceError(422, "product_id_invalid", "Product id is invalid")
+        return self._resolve_entry(
+            org_id,
+            site_key,
+            PRODUCT_CONTENT_TYPE,
+            PRODUCT_SCHEMA_VERSION,
+            f"product:{product_id}",
+            "product",
+        )
+
+    def get_product_entry(self, org_id: str, site_key: str, product_id: str):
+        site, content_type, entry = self.get_product(org_id, site_key, product_id)
+        return site, content_type, entry, self.revisions.get_head(org_id, entry.id)
+
+    def create_product_revision(
+        self,
+        *,
+        org_id: str,
+        site_key: str,
+        actor_sub: str,
+        product_id: str,
+        base_revision_id: uuid.UUID | None,
+        payload: dict[str, Any],
+        request_id: str,
+    ):
+        if not PRODUCT_ID_RE.fullmatch(product_id):
+            raise ServiceError(422, "product_id_invalid", "Product id is invalid")
+        site = self._require_site(org_id, site_key)
+        content_type = self.content_types.get(
+            org_id, site.id, PRODUCT_CONTENT_TYPE, PRODUCT_SCHEMA_VERSION
+        )
+        if content_type is None:
+            raise ServiceError(
+                404, "content_type_not_found", "product@1 is not configured for this site"
+            )
+        if payload.get("id") != product_id:
+            raise ServiceError(
+                422,
+                "product_id_mismatch",
+                "Product payload id must match the stable product id",
+            )
+        entry_key = f"product:{product_id}"
+        entry = self.entries.get_by_key(
+            org_id, site.id, content_type.id, entry_key, for_update=True
+        )
+        if entry is None:
+            if base_revision_id is not None:
+                raise ServiceError(
+                    409,
+                    "revision_conflict",
+                    "New product must not specify a base revision",
+                    details={"expected": None, "actual": str(base_revision_id)},
+                )
+            entry = Entry(
+                org_id=org_id,
+                site_id=site.id,
+                content_type_id=content_type.id,
+                entry_key=entry_key,
+            )
+            self.db.add(entry)
+            try:
+                self.db.flush()
+            except IntegrityError:
+                self.db.rollback()
+                raise ServiceError(
+                    409, "revision_conflict", "Product was already created"
+                ) from None
+        return self._create_revision_for_resolved_entry(
+            org_id=org_id,
+            site=site,
+            content_type=content_type,
+            entry=entry,
+            actor_sub=actor_sub,
+            base_revision_id=base_revision_id,
+            payload=payload,
+            request_id=request_id,
+            label="product",
+            validate_media=True,
+            allow_initial=True,
+        )
+
+    def archive_product(
+        self,
+        *,
+        org_id: str,
+        site_key: str,
+        actor_sub: str,
+        product_id: str,
+        expected_revision_id: uuid.UUID,
+        request_id: str,
+    ):
+        site, _, entry = self.get_product(org_id, site_key, product_id)
+        locked = self.entries.lock_by_id(org_id, entry.id)
+        if locked is None or locked.site_id != site.id or locked.archived_at is not None:
+            raise ServiceError(404, "entry_not_found", "Product entry not found")
+        head = self.revisions.get_head(org_id, locked.id)
+        if head is None or head.id != expected_revision_id:
+            raise ServiceError(
+                409,
+                "revision_conflict",
+                "Product was already changed",
+                details={
+                    "expected": str(expected_revision_id),
+                    "actual": str(head.id) if head else None,
+                },
+            )
+        locked.archived_at = datetime.now(timezone.utc)
+        self.audit.create(
+            org_id=org_id,
+            site_id=site.id,
+            actor_sub=actor_sub,
+            action="entry.archive",
+            entity_type="entry",
+            entity_id=str(locked.id),
+            result="success",
+            request_id=request_id,
+            metadata={"entry_key": locked.entry_key, "revision_id": str(head.id)},
+        )
+        self.db.commit()
+        self.db.refresh(locked)
+        return site, locked, head
+
+    def sbis_sync_products(
+        self,
+        *,
+        org_id: str,
+        site_key: str,
+        actor_sub: str,
+        items: list[dict[str, Any]],
+        request_id: str,
+    ) -> dict[str, Any]:
+        """Apply price/stock/name patches. Never archives missing SKUs or publishes."""
+        site = self._require_site(org_id, site_key)
+        content_type = self.content_types.get(
+            org_id, site.id, PRODUCT_CONTENT_TYPE, PRODUCT_SCHEMA_VERSION
+        )
+        if content_type is None:
+            raise ServiceError(
+                404, "content_type_not_found", "product@1 is not configured for this site"
+            )
+        updated = 0
+        unchanged = 0
+        missing = 0
+        created_revisions: list[str] = []
+        try:
+            for item in items:
+                if not isinstance(item, dict):
+                    raise ServiceError(422, "sbis_sync_invalid", "Each sync item must be an object")
+                product_id = item.get("id")
+                if not isinstance(product_id, str) or not PRODUCT_ID_RE.fullmatch(product_id):
+                    raise ServiceError(422, "product_id_invalid", "Product id is invalid")
+                entry = self.entries.get_by_key(
+                    org_id, site.id, content_type.id, f"product:{product_id}", for_update=True
+                )
+                if entry is None or entry.archived_at is not None:
+                    missing += 1
+                    continue
+                head = self.revisions.get_head(org_id, entry.id)
+                if head is None:
+                    missing += 1
+                    continue
+                next_payload = copy.deepcopy(head.payload)
+                changed = False
+                for field in (
+                    "name",
+                    "price",
+                    "stock",
+                    "inStock",
+                    "priceUpdatedAt",
+                    "stockUpdatedAt",
+                    "sbisId",
+                    "sbisPriceListId",
+                    "sbisWarehouseId",
+                ):
+                    if field in item and next_payload.get(field) != item[field]:
+                        next_payload[field] = item[field]
+                        changed = True
+                if not changed:
+                    unchanged += 1
+                    continue
+                schema_errors = validate_payload(content_type.json_schema, next_payload)
+                if schema_errors:
+                    raise ServiceError(
+                        422,
+                        "validation_failed",
+                        "SBIS sync payload failed schema validation",
+                        details={"fields": schema_errors, "product_id": product_id},
+                    )
+                revision = self.revisions.create(
+                    org_id=org_id,
+                    entry_id=entry.id,
+                    number=head.number + 1,
+                    payload=next_payload,
+                    payload_checksum=payload_checksum(next_payload),
+                    base_revision_id=head.id,
+                    created_by=actor_sub,
+                )
+                created_revisions.append(str(revision.id))
+                updated += 1
+            self.audit.create(
+                org_id=org_id,
+                site_id=site.id,
+                actor_sub=actor_sub,
+                action="product.sbis_sync",
+                entity_type="content_type",
+                entity_id=str(content_type.id),
+                result="success",
+                request_id=request_id,
+                metadata={
+                    "updated": updated,
+                    "unchanged": unchanged,
+                    "missing": missing,
+                    "revision_ids": created_revisions,
+                },
+            )
+            self.db.commit()
+        except ServiceError:
+            self.db.rollback()
+            raise
+        except Exception:
+            self.db.rollback()
+            raise
+        return {
+            "updated": updated,
+            "unchanged": unchanged,
+            "missing": missing,
+            "revision_ids": created_revisions,
+        }
+
     def create_page_home_preview(
         self, *, org_id: str, site_key: str, actor_sub: str,
         revision_id: uuid.UUID, renderer_build: str, request_id: str,
@@ -485,6 +785,9 @@ class SitesService:
         media = payload.get("media")
         if isinstance(media, dict):
             refs.append(media)
+        gallery = payload.get("gallery")
+        if isinstance(gallery, list):
+            refs.extend(item for item in gallery if isinstance(item, dict))
         for ref in refs:
             asset_id = uuid.UUID(ref["asset_id"])
             version_id = uuid.UUID(ref["version_id"])
@@ -521,10 +824,12 @@ class SitesService:
         site = self._require_site(org_id, site_key)
         return self.audit.list_for_site(org_id, site.id, limit=limit)
 
-    def list_releases(self, org_id: str, site_key: str, *, limit: int = 50):
+    def list_releases(
+        self, org_id: str, site_key: str, *, stream: str = RELEASE_STREAM_CONTENT, limit: int = 50
+    ):
         site = self._require_release_site(org_id, site_key)
         releases = self.releases.list_for_site_env(
-            org_id, site.id, RELEASE_ENVIRONMENT_PRODUCTION, limit=limit
+            org_id, site.id, RELEASE_ENVIRONMENT_PRODUCTION, stream=stream, limit=limit
         )
         results: list[tuple[Release, list[ReleaseItem]]] = []
         for release in releases:
@@ -534,11 +839,13 @@ class SitesService:
             results.append((release, items))
         return results
 
-    def get_deployment(self, org_id: str, site_key: str):
+    def get_deployment(
+        self, org_id: str, site_key: str, *, stream: str = RELEASE_STREAM_CONTENT
+    ):
         site = self._require_release_site(org_id, site_key)
         environment = RELEASE_ENVIRONMENT_PRODUCTION
-        desired = self.releases.get_latest(org_id, site.id, environment)
-        observed = self.observed.get(org_id, site.id, environment)
+        desired = self.releases.get_latest(org_id, site.id, environment, stream=stream)
+        observed = self.observed.get(org_id, site.id, environment, stream=stream)
         sync_state = self._deployment_sync_state(desired, observed)
         return site, environment, desired, observed, sync_state
 
@@ -648,6 +955,99 @@ class SitesService:
             require_current_revisions=True,
         )
 
+    def create_catalog_release(
+        self,
+        *,
+        org_id: str,
+        site_key: str,
+        actor_sub: str,
+        expected_observed_release_id: uuid.UUID | None,
+        request_id: str,
+    ) -> tuple[Release, list[ReleaseItem]]:
+        site = self._require_release_site(org_id, site_key)
+        taxonomy_type = self.content_types.get(
+            org_id, site.id, CATALOG_TAXONOMY_CONTENT_TYPE, CATALOG_TAXONOMY_SCHEMA_VERSION
+        )
+        if taxonomy_type is None:
+            raise ServiceError(
+                404, "content_type_not_found", "catalog.taxonomy@1 is not configured"
+            )
+        taxonomy_entry = self.entries.get_by_key(
+            org_id, site.id, taxonomy_type.id, CATALOG_TAXONOMY_ENTRY_KEY
+        )
+        if taxonomy_entry is None or taxonomy_entry.archived_at is not None:
+            raise ServiceError(404, "entry_not_found", "catalog taxonomy entry not found")
+        taxonomy_head = self.revisions.get_head(org_id, taxonomy_entry.id)
+        if taxonomy_head is None:
+            raise ServiceError(
+                422, "catalog_taxonomy_required", "Catalog taxonomy revision is required"
+            )
+        resolved: list[tuple[Any, Entry, Any]] = [
+            self._resolve_current_release_revision(
+                org_id, site.id, taxonomy_type, taxonomy_entry, taxonomy_head.id
+            )
+        ]
+        product_type = self.content_types.get(
+            org_id, site.id, PRODUCT_CONTENT_TYPE, PRODUCT_SCHEMA_VERSION
+        )
+        if product_type is None:
+            raise ServiceError(404, "content_type_not_found", "product@1 is not configured")
+        product_entries = list(
+            self.db.scalars(
+                select(Entry)
+                .where(
+                    Entry.org_id == org_id,
+                    Entry.site_id == site.id,
+                    Entry.content_type_id == product_type.id,
+                    Entry.archived_at.is_(None),
+                )
+                .order_by(Entry.entry_key.asc())
+            ).all()
+        )
+        product_ids: set[str] = set()
+        for entry in product_entries:
+            head = self.revisions.get_head(org_id, entry.id)
+            if head is None:
+                raise ServiceError(
+                    422,
+                    "catalog_product_revision_required",
+                    f"Product entry {entry.entry_key} has no revision",
+                )
+            payload_id = head.payload.get("id")
+            expected_key = f"product:{payload_id}"
+            if entry.entry_key != expected_key:
+                raise ServiceError(
+                    422,
+                    "catalog_product_key_mismatch",
+                    "Product entry_key must match payload.id",
+                )
+            if not isinstance(payload_id, str) or payload_id in product_ids:
+                raise ServiceError(
+                    422, "catalog_product_duplicate", "Catalog products must have unique ids"
+                )
+            product_ids.add(payload_id)
+            resolved.append(
+                self._resolve_current_release_revision(
+                    org_id, site.id, product_type, entry, head.id
+                )
+            )
+        assets = self._release_assets(org_id, site.id, resolved)
+        return self._create_release_transaction(
+            org_id=org_id,
+            site=site,
+            resolved_items=resolved,
+            actor_sub=actor_sub,
+            expected_observed_release_id=expected_observed_release_id,
+            request_id=request_id,
+            audit_action="release.create",
+            rollback_of_id=None,
+            snapshot_entries=None,
+            snapshot_assets=assets,
+            require_current_revisions=True,
+            stream=RELEASE_STREAM_CATALOG,
+            renderer_contract=RENDERER_CONTRACT_CATALOG,
+        )
+
     def rollback_release(
         self,
         *,
@@ -690,6 +1090,10 @@ class SitesService:
             snapshot_entries=snapshot_entries,
             snapshot_assets=snapshot_assets,
             require_current_revisions=False,
+            stream=getattr(target, "stream", RELEASE_STREAM_CONTENT) or RELEASE_STREAM_CONTENT,
+            renderer_contract=target.snapshot.get("renderer_contract")
+            if isinstance(target.snapshot, dict)
+            else None,
         )
 
     def retry_release(
@@ -828,6 +1232,8 @@ class SitesService:
         snapshot_entries: list[dict[str, Any]] | None,
         snapshot_assets: list[dict[str, Any]] | None,
         require_current_revisions: bool,
+        stream: str = RELEASE_STREAM_CONTENT,
+        renderer_contract: str | None = None,
     ) -> tuple[Release, list[ReleaseItem]]:
         environment = RELEASE_ENVIRONMENT_PRODUCTION
         locked_site = self.sites.lock_by_id(org_id, site.id)
@@ -849,11 +1255,11 @@ class SitesService:
                         "Every bundle revision must remain current while creating the release",
                     )
 
-        observed = self.observed.get(org_id, site.id, environment)
+        observed = self.observed.get(org_id, site.id, environment, stream=stream)
         self._assert_observed_expectation(expected_observed_release_id, observed)
 
         release_id = uuid.uuid4()
-        number = self.releases.next_number(org_id, site.id, environment)
+        number = self.releases.next_number(org_id, site.id, environment, stream=stream)
         created_at = datetime.now(timezone.utc)
         created_at_iso = created_at.isoformat().replace("+00:00", "Z")
 
@@ -872,26 +1278,33 @@ class SitesService:
         else:
             entries_payload = copy.deepcopy(snapshot_entries)
 
+        if renderer_contract is None:
+            renderer_contract = (
+                RENDERER_CONTRACT_V1
+                if len(resolved_items) == 1
+                and resolved_items[0][0].key == PAGE_HOME_CONTENT_TYPE
+                and resolved_items[0][0].schema_version == PAGE_HOME_SCHEMA_VERSION
+                else RENDERER_CONTRACT_V2
+            )
         envelope = {
             "release_id": str(release_id),
             "org_id": org_id,
             "site_key": site.site_key,
             "environment": environment,
             "release_number": number,
-            "renderer_contract": (
-                "worldcashbox@1"
-                if len(resolved_items) == 1
-                and resolved_items[0][0].key == PAGE_HOME_CONTENT_TYPE
-                and resolved_items[0][0].schema_version == PAGE_HOME_SCHEMA_VERSION
-                else "worldcashbox@2"
-            ),
+            "renderer_contract": renderer_contract,
             "entries": entries_payload,
             "assets": copy.deepcopy(snapshot_assets or []),
             "created_at": created_at_iso,
         }
         manifest_checksum = payload_checksum(envelope)
         snapshot = {**envelope, "manifest_checksum": manifest_checksum}
-        if len(canonical_json_bytes(snapshot)) > self.settings.release_snapshot_max_bytes:
+        max_bytes = (
+            self.settings.release_catalog_snapshot_max_bytes
+            if stream == RELEASE_STREAM_CATALOG
+            else self.settings.release_snapshot_max_bytes
+        )
+        if len(canonical_json_bytes(snapshot)) > max_bytes:
             raise ServiceError(
                 422, "release_snapshot_too_large",
                 "Release snapshot exceeds the configured size limit",
@@ -909,6 +1322,7 @@ class SitesService:
                 manifest_checksum=manifest_checksum,
                 rollback_of_id=rollback_of_id,
                 created_by=actor_sub,
+                stream=stream,
             )
             items = [
                 self.release_items.create(
@@ -930,6 +1344,7 @@ class SitesService:
                     "release_id": str(release.id),
                     "site_key": site.site_key,
                     "environment": environment,
+                    "stream": stream,
                     "manifest_checksum": manifest_checksum,
                     "generation": 1,
                 },
@@ -939,6 +1354,8 @@ class SitesService:
                 "revision_ids": [str(item[2].id) for item in resolved_items],
                 "release_number": number,
                 "manifest_checksum": manifest_checksum,
+                "stream": stream,
+                "renderer_contract": renderer_contract,
             }
             if rollback_of_id is not None:
                 audit_metadata["rollback_of_id"] = str(rollback_of_id)
@@ -1017,6 +1434,9 @@ class SitesService:
                 refs.extend(hero["media"].values())
             if isinstance(revision.payload.get("media"), dict):
                 refs.append(revision.payload["media"])
+            gallery = revision.payload.get("gallery")
+            if isinstance(gallery, list):
+                refs.extend(item for item in gallery if isinstance(item, dict))
             for ref in refs:
                 try:
                     asset_id = uuid.UUID(ref["asset_id"])
@@ -1111,7 +1531,8 @@ class SitesService:
             snapshot.get("org_id") != org_id
             or snapshot.get("site_key") != site.site_key
             or snapshot.get("environment") != RELEASE_ENVIRONMENT_PRODUCTION
-            or snapshot.get("renderer_contract") not in {"worldcashbox@1", "worldcashbox@2"}
+            or snapshot.get("renderer_contract")
+            not in {RENDERER_CONTRACT_V1, RENDERER_CONTRACT_V2, RENDERER_CONTRACT_CATALOG}
             or not isinstance(entries, list)
             or not entries
             or not isinstance(assets, list)
@@ -1123,20 +1544,32 @@ class SitesService:
 
         item_by_revision = {str(item.revision_id): item for item in target_items}
         resolved: list[tuple[Any, Entry, Any]] = []
+        contract = snapshot.get("renderer_contract")
         for index, entry_payload in enumerate(entries):
             if not isinstance(entry_payload, dict):
                 raise ServiceError(409, "release_snapshot_invalid", "Target snapshot is invalid")
             content_key = entry_payload.get("content_type")
             schema_version = entry_payload.get("schema_version")
-            valid_position = (
-                index == 0
-                and content_key == PAGE_HOME_CONTENT_TYPE
-                and schema_version in {PAGE_HOME_SCHEMA_VERSION, PAGE_HOME_V2_SCHEMA_VERSION}
-            ) or (
-                index > 0
-                and content_key == PROMOTION_CONTENT_TYPE
-                and schema_version == PROMOTION_SCHEMA_VERSION
-            )
+            if contract == RENDERER_CONTRACT_CATALOG:
+                valid_position = (
+                    index == 0
+                    and content_key == CATALOG_TAXONOMY_CONTENT_TYPE
+                    and schema_version == CATALOG_TAXONOMY_SCHEMA_VERSION
+                ) or (
+                    index > 0
+                    and content_key == PRODUCT_CONTENT_TYPE
+                    and schema_version == PRODUCT_SCHEMA_VERSION
+                )
+            else:
+                valid_position = (
+                    index == 0
+                    and content_key == PAGE_HOME_CONTENT_TYPE
+                    and schema_version in {PAGE_HOME_SCHEMA_VERSION, PAGE_HOME_V2_SCHEMA_VERSION}
+                ) or (
+                    index > 0
+                    and content_key == PROMOTION_CONTENT_TYPE
+                    and schema_version == PROMOTION_SCHEMA_VERSION
+                )
             if not valid_position:
                 raise ServiceError(409, "release_snapshot_invalid", "Target snapshot is invalid")
             revision_id = entry_payload.get("revision_id")
@@ -1167,8 +1600,15 @@ class SitesService:
             resolved.append((content_type, entry, revision))
         if len({str(item[2].id) for item in resolved}) != len(resolved):
             raise ServiceError(409, "release_snapshot_invalid", "Target snapshot is invalid")
-        if snapshot.get("renderer_contract") == "worldcashbox@1":
+        if contract == RENDERER_CONTRACT_V1:
             if len(resolved) != 1 or resolved[0][0].schema_version != PAGE_HOME_SCHEMA_VERSION or assets:
+                raise ServiceError(409, "release_snapshot_invalid", "Target snapshot is invalid")
+        elif contract == RENDERER_CONTRACT_CATALOG:
+            if (
+                not resolved
+                or resolved[0][0].key != CATALOG_TAXONOMY_CONTENT_TYPE
+                or any(item[0].key != PRODUCT_CONTENT_TYPE for item in resolved[1:])
+            ):
                 raise ServiceError(409, "release_snapshot_invalid", "Target snapshot is invalid")
         elif resolved[0][0].schema_version != PAGE_HOME_V2_SCHEMA_VERSION:
             raise ServiceError(409, "release_snapshot_invalid", "Target snapshot is invalid")

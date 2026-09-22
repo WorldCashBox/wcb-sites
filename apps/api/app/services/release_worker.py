@@ -19,6 +19,8 @@ from app.models import (
     OUTBOX_TOPIC_RELEASE_DELIVER,
     RELEASE_MAX_ATTEMPTS_PER_EVENT,
     RELEASE_RETRY_DELAYS_SECONDS,
+    RELEASE_STREAM_CATALOG,
+    RELEASE_STREAM_CONTENT,
     DeliveryAttempt,
     ObservedDeployment,
     OutboxEvent,
@@ -52,12 +54,22 @@ class ReleaseWorker:
         client: ReleaseDeliveryClient,
         *,
         clock: Clock | None = None,
+        catalog_client: ReleaseDeliveryClient | None = None,
     ) -> None:
         self.db = db
         self.settings = settings
         self.client = client
+        self.catalog_client = catalog_client or ReleaseDeliveryClient(
+            settings, transport=client.transport, stream=RELEASE_STREAM_CATALOG
+        )
         self.clock = clock or utc_now
         self.audit = AuditRepository(db)
+
+    def _delivery_client(self, release: Release) -> ReleaseDeliveryClient:
+        stream = getattr(release, "stream", RELEASE_STREAM_CONTENT) or RELEASE_STREAM_CONTENT
+        if stream == RELEASE_STREAM_CATALOG:
+            return self.catalog_client
+        return self.client
 
     def process_one(self) -> bool:
         claimed = self.claim_next()
@@ -241,7 +253,7 @@ class ReleaseWorker:
                 return
 
         try:
-            ack = self.client.deliver(release.snapshot)
+            ack = self._delivery_client(release).deliver(release.snapshot)
         except ReleaseDeliveryError as exc:
             if exc.code == "release_delivery_unknown":
                 self._mark_unknown(event, release, attempt, exc.code)
@@ -266,7 +278,7 @@ class ReleaseWorker:
     ) -> bool:
         """Return True when the claim is fully resolved without POST."""
         try:
-            status = self.client.get_deployment()
+            status = self._delivery_client(release).get_deployment()
         except ReleaseDeliveryError as exc:
             self._mark_unknown(event, release, attempt, exc.code)
             return True
@@ -343,6 +355,7 @@ class ReleaseWorker:
             org_id=release.org_id,
             site_id=release.site_id,
             environment=release.environment,
+            stream=getattr(release, "stream", RELEASE_STREAM_CONTENT) or RELEASE_STREAM_CONTENT,
             release_id=release.id,
             manifest_checksum=release.manifest_checksum,
             observed_at=observed_at,
@@ -463,16 +476,20 @@ class ReleaseWorker:
         org_id: str,
         site_id: uuid.UUID,
         environment: str,
+        stream: str,
         release_id: uuid.UUID,
         manifest_checksum: str,
         observed_at: datetime,
     ) -> ObservedDeployment:
-        existing = self.db.get(ObservedDeployment, (org_id, site_id, environment))
+        existing = self.db.get(
+            ObservedDeployment, (org_id, site_id, environment, stream)
+        )
         if existing is None:
             existing = ObservedDeployment(
                 org_id=org_id,
                 site_id=site_id,
                 environment=environment,
+                stream=stream,
                 release_id=release_id,
                 manifest_checksum=manifest_checksum,
                 observed_at=observed_at,

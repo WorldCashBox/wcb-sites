@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sites.worldcashbox.local/schemas/worldcashbox/product@1",
+  "title": "product@1",
+  "x-wcb-renderer-contract": "worldcashbox-catalog@1",
+  "$defs": {
+    "mediaRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["asset_id", "version_id", "variant", "alt"],
+      "properties": {
+        "asset_id": {"type": "string", "format": "uuid"},
+        "version_id": {"type": "string", "format": "uuid"},
+        "variant": {"type": "string", "minLength": 1, "maxLength": 64},
+        "alt": {"type": "string", "minLength": 1, "maxLength": 240}
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "category",
+    "description",
+    "features",
+    "gallery"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._:-]+$"
+    },
+    "name": {"type": "string", "minLength": 1, "maxLength": 300},
+    "category": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z0-9_]+$"
+    },
+    "subcategory": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z0-9_]+$"
+    },
+    "price": {"type": "number", "minimum": 0},
+    "image": {"type": "string", "minLength": 1, "maxLength": 1024},
+    "images": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {"type": "string", "minLength": 1, "maxLength": 1024}
+    },
+    "description": {"type": "string", "minLength": 1, "maxLength": 20000},
+    "features": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {"type": "string", "minLength": 1, "maxLength": 500}
+    },
+    "specifications": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 1000
+      },
+      "propertyNames": {"type": "string", "minLength": 1, "maxLength": 120},
+      "maxProperties": 100
+    },
+    "variantGroupId": {"type": "string", "minLength": 1, "maxLength": 128},
+    "variantLabel": {"type": "string", "minLength": 1, "maxLength": 120},
+    "isVariantDefault": {"type": "boolean"},
+    "sbisId": {
+      "oneOf": [
+        {"type": "string", "minLength": 1, "maxLength": 128},
+        {"type": "integer", "minimum": 1}
+      ]
+    },
+    "sbisPriceListId": {"type": "integer", "minimum": 1},
+    "priceUpdatedAt": {"type": "string", "format": "date-time"},
+    "stock": {"type": "number", "minimum": 0},
+    "inStock": {"type": "boolean"},
+    "stockUpdatedAt": {"type": "string", "format": "date-time"},
+    "sbisWarehouseId": {"type": "string", "minLength": 1, "maxLength": 128},
+    "createdAt": {"type": "string", "format": "date-time"},
+    "gallery": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {"$ref": "#/$defs/mediaRef"}
+    }
+  }
+}

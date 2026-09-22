@@ -151,6 +151,16 @@ def load_promotion_schema() -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def load_catalog_taxonomy_schema() -> dict[str, Any]:
+    path = MANIFEST_DIR / "worldcashbox" / "catalog_taxonomy_v1.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def load_product_schema() -> dict[str, Any]:
+    path = MANIFEST_DIR / "worldcashbox" / "product_v1.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def validate_payload(schema: dict[str, Any], payload: Any) -> list[dict[str, str]]:
     validator = Draft202012Validator(schema, format_checker=FORMAT_CHECKER)
     errors: list[dict[str, str]] = []

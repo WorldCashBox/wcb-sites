@@ -438,6 +438,254 @@ class LegacySiteImporter:
             if current != source.sha256:
                 raise LegacyImportError(f"Source file drifted during import: {source.relative_path}")
 
+    def run_catalog(
+        self,
+        *,
+        org_id: str,
+        site_key: str,
+        source_root: Path,
+        actor_sub: str,
+        dry_run: bool = False,
+        expected_inventory: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Import taxonomy + products. Missing images → empty gallery (reported)."""
+        root = source_root.resolve(strict=True)
+        products_source = self._read_source(root, "data/products.json")
+        categories_source = self._read_source(root, "data/categories.json")
+        try:
+            products_decoded = json.loads(products_source.body)
+            categories_decoded = json.loads(categories_source.body)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise LegacyImportError("Catalog JSON is not valid UTF-8 JSON") from exc
+
+        products = (
+            products_decoded
+            if isinstance(products_decoded, list)
+            else products_decoded.get("products")
+            if isinstance(products_decoded, dict)
+            else None
+        )
+        categories = (
+            categories_decoded
+            if isinstance(categories_decoded, list)
+            else categories_decoded.get("categories")
+            if isinstance(categories_decoded, dict)
+            else None
+        )
+        if not isinstance(products, list):
+            raise LegacyImportError("data/products.json must contain an array")
+        if not isinstance(categories, list):
+            raise LegacyImportError("data/categories.json must contain an array")
+
+        taxonomy_payload = {"categories": categories}
+        category_ids = {
+            item["id"] for item in categories if isinstance(item, dict) and "id" in item
+        }
+        subcategory_ids: dict[str, set[str]] = {}
+        subcategory_count = 0
+        for item in categories:
+            if not isinstance(item, dict):
+                continue
+            subs = item.get("subcategories") or []
+            if not isinstance(subs, list):
+                continue
+            subcategory_count += len(subs)
+            subcategory_ids[str(item.get("id"))] = {
+                sub["id"] for sub in subs if isinstance(sub, dict) and "id" in sub
+            }
+
+        missing_images: list[dict[str, Any]] = []
+        blocked: list[dict[str, Any]] = []
+        accepted: list[dict[str, Any]] = []
+        image_paths: list[str] = []
+        seen_product_ids: set[str] = set()
+        image_sha_by_path: dict[str, str] = {}
+        duplicate_images: list[str] = []
+
+        for raw in products:
+            if not isinstance(raw, dict):
+                blocked.append({"reason": "not_object", "product": raw})
+                continue
+            product_id = raw.get("id")
+            if not isinstance(product_id, str) or not product_id or product_id in seen_product_ids:
+                blocked.append({"id": product_id, "reason": "invalid_or_duplicate_id"})
+                continue
+            seen_product_ids.add(product_id)
+            category = raw.get("category")
+            subcategory = raw.get("subcategory")
+            if category not in category_ids:
+                blocked.append({"id": product_id, "reason": "taxonomy_category_mismatch"})
+                continue
+            if subcategory is not None and subcategory not in subcategory_ids.get(str(category), set()):
+                blocked.append({"id": product_id, "reason": "taxonomy_subcategory_mismatch"})
+                continue
+
+            payload = copy.deepcopy(raw)
+            # Drop explicit nulls so optional schema fields stay omitted.
+            payload = {key: value for key, value in payload.items() if value is not None}
+            gallery: list[dict[str, str]] = []
+            paths: list[str] = []
+            if isinstance(payload.get("image"), str) and payload["image"].strip():
+                paths.append(payload["image"])
+            if isinstance(payload.get("images"), list):
+                for item in payload["images"]:
+                    if isinstance(item, str) and item.strip() and item not in paths:
+                        paths.append(item)
+
+            for path in paths:
+                relative = self._normalise_relative(path)
+                absolute = root / relative
+                if not absolute.is_file():
+                    missing_images.append({
+                        "id": product_id,
+                        "path": path,
+                        "relative_path": relative,
+                        "reason": "missing_source_image",
+                    })
+                    continue
+                source = self._read_source(root, path)
+                if relative in image_sha_by_path and image_sha_by_path[relative] != source.sha256:
+                    duplicate_images.append(relative)
+                image_sha_by_path[relative] = source.sha256
+                image_paths.append(path)
+                # Gallery filled after media import / dry-run refs.
+                gallery.append({"_path": relative, "alt": str(payload.get("name") or product_id)})
+
+            payload["gallery"] = gallery
+            accepted.append(payload)
+
+        sources = [products_source, categories_source]
+        by_path: dict[str, SourceFile] = {}
+        for path in image_paths:
+            source = self._read_source(root, path)
+            by_path[source.relative_path] = source
+        sources.extend(by_path[path] for path in sorted(by_path))
+        inventory = {source.relative_path: source.sha256 for source in sources}
+        if expected_inventory is not None and inventory != expected_inventory:
+            raise LegacyImportError("Source inventory drifted from the expected SHA-256 inventory")
+
+        site = self.db.scalar(select(SiteRef).where(
+            SiteRef.org_id == org_id, SiteRef.site_key == site_key,
+            SiteRef.active.is_(True),
+        ))
+        if site is None:
+            raise LegacyImportError("Target site does not exist or is inactive")
+        taxonomy_type = self._content_type(site, "catalog.taxonomy", 1)
+        product_type = self._content_type(site, "product", 1)
+
+        if validate_payload(taxonomy_type.json_schema, taxonomy_payload):
+            raise LegacyImportError("Generated catalog.taxonomy@1 payload is invalid")
+
+        validated_products: list[dict[str, Any]] = []
+        for payload in accepted:
+            candidate = copy.deepcopy(payload)
+            # Strip internal path markers before schema validation of media-less gallery.
+            candidate["gallery"] = []
+            errors = validate_payload(product_type.json_schema, candidate)
+            if errors:
+                blocked.append({
+                    "id": payload.get("id"),
+                    "reason": "schema_validation_failed",
+                    "errors": errors,
+                })
+                continue
+            validated_products.append(payload)
+
+        report: dict[str, Any] = {
+            "dry_run": dry_run,
+            "org_id": org_id,
+            "site_key": site_key,
+            "source_root": str(root),
+            "mode": "catalog",
+            "counts": {
+                "products_source": len(products),
+                "products_accepted": len(validated_products),
+                "products_blocked": len(blocked),
+                "categories": len(categories),
+                "subcategories": subcategory_count,
+                "missing_images": len(missing_images),
+                "duplicate_image_paths": len(set(duplicate_images)),
+            },
+            "inventory": [
+                {
+                    "path": source.relative_path,
+                    "sha256": source.sha256,
+                    "byte_size": len(source.body),
+                }
+                for source in sources
+            ],
+            "missing_images": missing_images,
+            "blocked": blocked,
+            "media": {"created": 0, "reused": 0},
+            "entries": {"created": 0, "unchanged": 0},
+            "revisions": {"created": 0, "unchanged": 0},
+            "release_ready": len(blocked) == 0 and len(validated_products) > 0,
+        }
+
+        decoded_media: dict[str, tuple[Any, str]] = {}
+        for relative_path, source in by_path.items():
+            image, media_type = MediaService._decode_image(source.body)
+            if media_type not in ALLOWED_IMAGE_TYPES:
+                raise LegacyImportError(f"Unsupported image type: {relative_path}")
+            decoded_media[relative_path] = (image, media_type)
+
+        if dry_run:
+            refs = {
+                path: self._dry_run_ref(site, source, report)
+                for path, source in by_path.items()
+            }
+            self._plan_entry(
+                site, taxonomy_type, "catalog:taxonomy", taxonomy_payload, report
+            )
+            for payload in validated_products:
+                product_payload = self._finalize_product_gallery(payload, refs)
+                self._plan_entry(
+                    site, product_type, f"product:{product_payload['id']}",
+                    product_payload, report,
+                )
+            return report
+
+        refs: dict[str, dict[str, str]] = {}
+        for relative_path, source in by_path.items():
+            refs[relative_path], created = self._import_media(
+                site, source, decoded_media[relative_path], actor_sub
+            )
+            report["media"]["created" if created else "reused"] += 1
+
+        self._upsert_entry_revision(
+            site, taxonomy_type, "catalog:taxonomy", taxonomy_payload, actor_sub, report
+        )
+        for payload in validated_products:
+            product_payload = self._finalize_product_gallery(payload, refs)
+            self._upsert_entry_revision(
+                site,
+                product_type,
+                f"product:{product_payload['id']}",
+                product_payload,
+                actor_sub,
+                report,
+            )
+
+        self._verify_inventory(sources)
+        self.db.commit()
+        return report
+
+    @staticmethod
+    def _finalize_product_gallery(
+        payload: dict[str, Any], refs: dict[str, dict[str, str]]
+    ) -> dict[str, Any]:
+        product = copy.deepcopy(payload)
+        gallery: list[dict[str, str]] = []
+        for item in product.get("gallery") or []:
+            if not isinstance(item, dict):
+                continue
+            relative = item.get("_path")
+            if not isinstance(relative, str) or relative not in refs:
+                continue
+            gallery.append({**refs[relative], "alt": str(item.get("alt") or product.get("id"))})
+        product["gallery"] = gallery
+        return product
+
 
 def load_expected_inventory(path: Path) -> dict[str, str]:
     payload = json.loads(path.read_text(encoding="utf-8"))

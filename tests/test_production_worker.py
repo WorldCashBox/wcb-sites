@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import re
 import signal
 import time
@@ -25,6 +24,7 @@ from tests.conftest import TEST_DB_URL
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_SECRET = "release-secret-value-with-32b-min!!"
 PREVIEW_SECRET = "preview-secret-value-with-32b-min!!"
+CATALOG_SECRET = "catalog-secret-value-with-32b-min!!"
 
 
 def _settings(**overrides) -> Settings:
@@ -38,6 +38,7 @@ def _settings(**overrides) -> Settings:
         "preview_delivery_secret": PREVIEW_SECRET,
         "release_site_origin": "https://worldcashbox.ru",
         "release_delivery_secret": RELEASE_SECRET,
+        "release_catalog_delivery_secret": CATALOG_SECRET,
         "release_delivery_timeout_seconds": 10.0,
         "release_worker_lease_seconds": 60,
         "release_worker_poll_seconds": 0.05,
@@ -63,6 +64,18 @@ def test_worker_rejects_equal_preview_secret():
         _settings(
             release_delivery_secret=PREVIEW_SECRET,
             preview_delivery_secret=PREVIEW_SECRET,
+        ).validate_worker_configuration()
+
+
+def test_worker_rejects_missing_catalog_secret():
+    with pytest.raises(RuntimeError, match="RELEASE_CATALOG_DELIVERY_SECRET"):
+        _settings(release_catalog_delivery_secret="").validate_worker_configuration()
+
+
+def test_worker_rejects_catalog_equal_release_secret():
+    with pytest.raises(RuntimeError, match="distinct"):
+        _settings(
+            release_catalog_delivery_secret=RELEASE_SECRET,
         ).validate_worker_configuration()
 
 
@@ -309,7 +322,9 @@ def test_run_loop_handles_sigterm(monkeypatch):
         def process_one(self) -> bool:
             iterations["n"] += 1
             if iterations["n"] == 1:
-                os.kill(os.getpid(), signal.SIGTERM)
+                # raise_signal invokes the Python handler; os.kill(SIGTERM) can
+                # terminate the interpreter on Windows without running it.
+                signal.raise_signal(signal.SIGTERM)
             return False
 
     class FakeSession:
@@ -369,10 +384,12 @@ def test_compose_api_environment_includes_release_vars():
     for key in (
         "RELEASE_SITE_ORIGIN",
         "RELEASE_DELIVERY_SECRET",
+        "RELEASE_CATALOG_DELIVERY_SECRET",
         "RELEASE_DELIVERY_TIMEOUT_SECONDS",
         "RELEASE_WORKER_LEASE_SECONDS",
         "RELEASE_WORKER_POLL_SECONDS",
         "RELEASE_DELIVERY_MAX_RESPONSE_BYTES",
+        "RELEASE_CATALOG_SNAPSHOT_MAX_BYTES",
     ):
         assert key in text
 
@@ -381,6 +398,10 @@ def test_compose_requires_release_delivery_secret():
     text = _compose_text()
     assert (
         "RELEASE_DELIVERY_SECRET: ${RELEASE_DELIVERY_SECRET:?set RELEASE_DELIVERY_SECRET}"
+        in text
+    )
+    assert (
+        "RELEASE_CATALOG_DELIVERY_SECRET: ${RELEASE_CATALOG_DELIVERY_SECRET:?set RELEASE_CATALOG_DELIVERY_SECRET}"
         in text
     )
 
@@ -478,6 +499,8 @@ def test_production_env_example_documents_release_secrets():
     example = (ROOT / "deploy" / "production.env.example").read_text(encoding="utf-8")
     assert "RELEASE_SITE_ORIGIN=https://worldcashbox.ru" in example
     assert "RELEASE_DELIVERY_SECRET=" in example
+    assert "RELEASE_CATALOG_DELIVERY_SECRET=" in example
+    assert "RELEASE_CATALOG_SNAPSHOT_MAX_BYTES=10485760" in example
     assert "RELEASE_DELIVERY_TIMEOUT_SECONDS=10" in example
     assert "RELEASE_WORKER_LEASE_SECONDS=60" in example
     assert "RELEASE_WORKER_POLL_SECONDS=2" in example

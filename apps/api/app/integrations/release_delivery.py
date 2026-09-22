@@ -12,6 +12,7 @@ import httpx
 
 from app.checksum import canonical_json_bytes
 from app.config import Settings
+from app.models import RELEASE_STREAM_CATALOG, RELEASE_STREAM_CONTENT
 
 _CHECKSUM_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _APPLIED_AT_RE = re.compile(
@@ -42,13 +43,20 @@ class ReceiverDeploymentStatus:
 
 
 class ReleaseDeliveryClient:
-    """Production release HTTP client. Uses RELEASE_* credentials only."""
+    """Production release HTTP client. Routes content vs catalog by stream."""
 
     def __init__(
-        self, settings: Settings, *, transport: httpx.BaseTransport | None = None
+        self,
+        settings: Settings,
+        *,
+        transport: httpx.BaseTransport | None = None,
+        stream: str = RELEASE_STREAM_CONTENT,
     ) -> None:
+        if stream not in {RELEASE_STREAM_CONTENT, RELEASE_STREAM_CATALOG}:
+            raise ValueError(f"unsupported release stream: {stream}")
         self.settings = settings
         self.transport = transport
+        self.stream = stream
 
     def _client(self) -> httpx.Client:
         return httpx.Client(
@@ -59,6 +67,26 @@ class ReleaseDeliveryClient:
         )
 
     def _require_secret(self) -> str:
+        if self.stream == RELEASE_STREAM_CATALOG:
+            secret = self.settings.release_catalog_delivery_secret.strip()
+            content_secret = self.settings.release_delivery_secret.strip()
+            preview = self.settings.preview_delivery_secret.strip()
+            if len(secret) < 32:
+                raise ReleaseDeliveryError(
+                    "release_not_configured", "Catalog release delivery is not configured"
+                )
+            if secret == content_secret:
+                raise ReleaseDeliveryError(
+                    "release_not_configured",
+                    "Catalog delivery secret must be distinct from content release",
+                )
+            if preview and secret == preview:
+                raise ReleaseDeliveryError(
+                    "release_not_configured",
+                    "Catalog delivery secret must be distinct from preview",
+                )
+            return secret
+
         secret = self.settings.release_delivery_secret.strip()
         if len(secret) < 32:
             raise ReleaseDeliveryError(
@@ -72,15 +100,24 @@ class ReleaseDeliveryClient:
         return secret
 
     def _receive_url(self) -> str:
-        return (
-            self.settings.release_site_origin.rstrip("/") + "/api/cms-release/receive"
+        path = (
+            self.settings.release_catalog_receive_path
+            if self.stream == RELEASE_STREAM_CATALOG
+            else "/api/cms-release/receive"
         )
+        if not path.startswith("/"):
+            path = f"/{path}"
+        return self.settings.release_site_origin.rstrip("/") + path
 
     def _deployment_url(self) -> str:
-        return (
-            self.settings.release_site_origin.rstrip("/")
-            + "/api/cms-release/deployment"
+        path = (
+            self.settings.release_catalog_deployment_path
+            if self.stream == RELEASE_STREAM_CATALOG
+            else "/api/cms-release/deployment"
         )
+        if not path.startswith("/"):
+            path = f"/{path}"
+        return self.settings.release_site_origin.rstrip("/") + path
 
     def deliver(self, snapshot: dict[str, Any]) -> ReleaseAcknowledgement:
         secret = self._require_secret()

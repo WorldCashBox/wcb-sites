@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sites.worldcashbox.local/schemas/worldcashbox/catalog.taxonomy@1",
+  "title": "catalog.taxonomy@1",
+  "x-wcb-renderer-contract": "worldcashbox-catalog@1",
+  "$defs": {
+    "subcategory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "order"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "name": {"type": "string", "minLength": 1, "maxLength": 160},
+        "order": {"type": "integer", "minimum": 0}
+      }
+    },
+    "category": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "icon", "order", "subcategories"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "name": {"type": "string", "minLength": 1, "maxLength": 160},
+        "icon": {"type": "string", "minLength": 1, "maxLength": 32},
+        "order": {"type": "integer", "minimum": 0},
+        "subcategories": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {"$ref": "#/$defs/subcategory"}
+        }
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["categories"],
+  "properties": {
+    "categories": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {"$ref": "#/$defs/category"}
+    }
+  }
+}

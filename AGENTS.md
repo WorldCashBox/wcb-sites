@@ -1,13 +1,16 @@
-# WCB Sites — agent notes (through Slice 03)
+# WCB Sites — agent notes (through Slice 07)
 
 - Product: independent Sites CMS modular monolith.
 - Auth: fail-closed Office JWT with `aud=sites`, `modules` contains `sites`. Legacy module id `site` is not accepted.
 - Canonical DB: PostgreSQL only. No SQLite fallback in production or integration tests.
 - Office owns the platform site registry. Sites keeps only a tenant-scoped projection reconciled explicitly through `POST /api/v1/registry/reconcile` by an admin.
 - A registry row may create/adopt/update `SiteRef` metadata, but must not synthesize content manifests or entries.
-- Slice 04 is approved only for durable release/outbox/reconciliation/rollback
-  on the existing `page.home@1` path. Media and public renderer cutover remain
-  later slices.
+- Slice 04–06: content release stream `worldcashbox@1`/`@2`, media import,
+  dark then public homepage cutover via site `lib/cms-public`.
+- Slice 07: dark catalog stream `catalog` / `worldcashbox-catalog@1`
+  (taxonomy + products). Outbox topic stays `release.deliver`; worker routes
+  by `release.stream`. Public products cutover is Slice 08 — do not write
+  `products.json` / `categories.json` from the catalog receiver.
 - Release storage must stay outside the target Git checkout and must never
   write or remove legacy products, promotions, or article JSON.
 - UI uses Office httpOnly cookie SSO; optional in-memory dev token only when NEXT_PUBLIC_SITES_ALLOW_DEV_TOKEN=1 (forbidden in production).

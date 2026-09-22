@@ -13,6 +13,7 @@ RELEASE_OK='release-ok-secret-value-32charsXX'
 RELEASE_SHORT='too-short'
 RELEASE_EQUAL_PREVIEW='shared-secret-value-with-32b-minXX'
 PREVIEW_OK='preview-ok-secret-value-32charsXX'
+CATALOG_OK='catalog-ok-secret-value-32charsXX'
 
 assert_eq() {
   local name="$1" expected="$2" actual="$3"
@@ -52,7 +53,7 @@ assert_false() {
 assert_output_has_no_secrets() {
   local name="$1" out="$2"
   local leaked=0
-  for s in "$RELEASE_OK" "$RELEASE_SHORT" "$RELEASE_EQUAL_PREVIEW" "$PREVIEW_OK"; do
+  for s in "$RELEASE_OK" "$RELEASE_SHORT" "$RELEASE_EQUAL_PREVIEW" "$PREVIEW_OK" "$CATALOG_OK"; do
     if grep -F -- "$s" "$out" >/dev/null 2>&1; then
       leaked=1
     fi
@@ -86,10 +87,12 @@ PREVIEW_SITE_ORIGIN=https://worldcashbox.ru
 PREVIEW_DELIVERY_SECRET=${preview_secret}
 RELEASE_SITE_ORIGIN=https://worldcashbox.ru
 RELEASE_DELIVERY_SECRET=${release_secret}
+RELEASE_CATALOG_DELIVERY_SECRET=${CATALOG_OK}
 RELEASE_DELIVERY_TIMEOUT_SECONDS=10
 RELEASE_WORKER_LEASE_SECONDS=60
 RELEASE_WORKER_POLL_SECONDS=2
 RELEASE_DELIVERY_MAX_RESPONSE_BYTES=4096
+RELEASE_CATALOG_SNAPSHOT_MAX_BYTES=10485760
 EOF
 }
 
@@ -135,18 +138,19 @@ if [[ "\${1:-}" == "compose" ]]; then
   cmd="\${1:-}"
   case "\$cmd" in
     config)
-      # Honour required RELEASE_DELIVERY_SECRET from the fixture env file.
-      if ! grep -q '^RELEASE_DELIVERY_SECRET=.\+' "$base/sites.env"; then
-        echo "error: RELEASE_DELIVERY_SECRET is required: set RELEASE_DELIVERY_SECRET" >&2
-        exit 1
-      fi
-      # Empty value after '=' also fails closed (compose :? semantics).
-      secret_line="\$(grep '^RELEASE_DELIVERY_SECRET=' "$base/sites.env" | head -1)"
-      secret_val="\${secret_line#RELEASE_DELIVERY_SECRET=}"
-      if [[ -z "\$secret_val" ]]; then
-        echo "error: RELEASE_DELIVERY_SECRET is required: set RELEASE_DELIVERY_SECRET" >&2
-        exit 1
-      fi
+      # Honour required delivery secrets from the fixture env file.
+      for required_key in RELEASE_DELIVERY_SECRET RELEASE_CATALOG_DELIVERY_SECRET; do
+        if ! grep -q "^\${required_key}=.\+" "$base/sites.env"; then
+          echo "error: \${required_key} is required: set \${required_key}" >&2
+          exit 1
+        fi
+        secret_line="\$(grep "^\${required_key}=" "$base/sites.env" | head -1)"
+        secret_val="\${secret_line#\${required_key}=}"
+        if [[ -z "\$secret_val" ]]; then
+          echo "error: \${required_key} is required: set \${required_key}" >&2
+          exit 1
+        fi
+      done
       exit 0
       ;;
     build)
@@ -460,6 +464,9 @@ rm -rf "$FX"
 echo "=== case: compose contracts ==="
 assert_true "compose requires RELEASE_DELIVERY_SECRET" \
   grep -q 'RELEASE_DELIVERY_SECRET: ${RELEASE_DELIVERY_SECRET:?set RELEASE_DELIVERY_SECRET}' \
+  "$ROOT/compose.production.yml"
+assert_true "compose requires RELEASE_CATALOG_DELIVERY_SECRET" \
+  grep -q 'RELEASE_CATALOG_DELIVERY_SECRET: ${RELEASE_CATALOG_DELIVERY_SECRET:?set RELEASE_CATALOG_DELIVERY_SECRET}' \
   "$ROOT/compose.production.yml"
 assert_true "compose health timeout 75s" grep -q 'timeout: 75s' "$ROOT/compose.production.yml"
 assert_true "compose health interval 90s" grep -q 'interval: 90s' "$ROOT/compose.production.yml"
