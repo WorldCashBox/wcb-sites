@@ -407,6 +407,7 @@ DELIVERY_ATTEMPT_STATUSES = ("delivering", "succeeded", "failed", "unknown")
 RELEASE_ENVIRONMENT_PRODUCTION = "production"
 RELEASE_STREAM_CONTENT = "content"
 RELEASE_STREAM_CATALOG = "catalog"
+RELEASE_STREAM_BLOG = "blog"
 OUTBOX_TOPIC_RELEASE_DELIVER = "release.deliver"
 # Initial delivery plus at most three automatic retries per outbox event.
 RELEASE_RETRY_DELAYS_SECONDS = (30, 120, 600)
@@ -429,7 +430,7 @@ class Release(Base):
         ),
         CheckConstraint("number >= 1", name="ck_releases_number_positive"),
         CheckConstraint(
-            "stream IN ('content', 'catalog')",
+            "stream IN ('content', 'catalog', 'blog')",
             name="ck_releases_stream",
         ),
         UniqueConstraint("org_id", "id", name="uq_releases_org_id"),
@@ -653,7 +654,7 @@ class ObservedDeployment(Base):
     __tablename__ = "observed_deployments"
     __table_args__ = (
         CheckConstraint(
-            "stream IN ('content', 'catalog')",
+            "stream IN ('content', 'catalog', 'blog')",
             name="ck_observed_deployments_stream",
         ),
         ForeignKeyConstraint(

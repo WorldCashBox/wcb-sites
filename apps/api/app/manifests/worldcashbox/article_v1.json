@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sites.worldcashbox.local/schemas/worldcashbox/article@1",
+  "title": "article@1",
+  "x-wcb-renderer-contract": "worldcashbox-blog@1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "slug",
+    "title",
+    "description",
+    "publishedAt",
+    "updatedAt",
+    "keywords",
+    "sections"
+  ],
+  "properties": {
+    "slug": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "title": {"type": "string", "minLength": 1, "maxLength": 300},
+    "description": {"type": "string", "minLength": 1, "maxLength": 2000},
+    "publishedAt": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "updatedAt": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "keywords": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {"type": "string", "minLength": 1, "maxLength": 120}
+    },
+    "coverImage": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^(https://|/)"
+    },
+    "coverImageFocusX": {"type": "number", "minimum": 0, "maximum": 100},
+    "coverImageFocusY": {"type": "number", "minimum": 0, "maximum": 100},
+    "sections": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "content"],
+            "properties": {
+              "type": {"type": "string", "const": "p"},
+              "content": {"type": "string", "minLength": 1, "maxLength": 50000}
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "content"],
+            "properties": {
+              "type": {"type": "string", "const": "h2"},
+              "content": {"type": "string", "minLength": 1, "maxLength": 500}
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "content"],
+            "properties": {
+              "type": {"type": "string", "const": "h3"},
+              "content": {"type": "string", "minLength": 1, "maxLength": 500}
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "content"],
+            "properties": {
+              "type": {"type": "string", "const": "ul"},
+              "content": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 100,
+                "items": {"type": "string", "minLength": 1, "maxLength": 2000}
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "src", "alt"],
+            "properties": {
+              "type": {"type": "string", "const": "image"},
+              "src": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024,
+                "pattern": "^(https://|/)"
+              },
+              "alt": {"type": "string", "minLength": 1, "maxLength": 500},
+              "caption": {"type": "string", "minLength": 1, "maxLength": 1000}
+            }
+          }
+        ]
+      }
+    },
+    "faq": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["question", "answer"],
+        "properties": {
+          "question": {"type": "string", "minLength": 1, "maxLength": 500},
+          "answer": {"type": "string", "minLength": 1, "maxLength": 10000}
+        }
+      }
+    }
+  }
+}

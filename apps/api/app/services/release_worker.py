@@ -19,6 +19,7 @@ from app.models import (
     OUTBOX_TOPIC_RELEASE_DELIVER,
     RELEASE_MAX_ATTEMPTS_PER_EVENT,
     RELEASE_RETRY_DELAYS_SECONDS,
+    RELEASE_STREAM_BLOG,
     RELEASE_STREAM_CATALOG,
     RELEASE_STREAM_CONTENT,
     DeliveryAttempt,
@@ -55,12 +56,16 @@ class ReleaseWorker:
         *,
         clock: Clock | None = None,
         catalog_client: ReleaseDeliveryClient | None = None,
+        blog_client: ReleaseDeliveryClient | None = None,
     ) -> None:
         self.db = db
         self.settings = settings
         self.client = client
         self.catalog_client = catalog_client or ReleaseDeliveryClient(
             settings, transport=client.transport, stream=RELEASE_STREAM_CATALOG
+        )
+        self.blog_client = blog_client or ReleaseDeliveryClient(
+            settings, transport=client.transport, stream=RELEASE_STREAM_BLOG
         )
         self.clock = clock or utc_now
         self.audit = AuditRepository(db)
@@ -69,6 +74,8 @@ class ReleaseWorker:
         stream = getattr(release, "stream", RELEASE_STREAM_CONTENT) or RELEASE_STREAM_CONTENT
         if stream == RELEASE_STREAM_CATALOG:
             return self.catalog_client
+        if stream == RELEASE_STREAM_BLOG:
+            return self.blog_client
         return self.client
 
     def process_one(self) -> bool:

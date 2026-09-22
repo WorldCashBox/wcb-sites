@@ -21,6 +21,7 @@ OFFICE_ROLES = frozenset({"viewer", "manager", "admin"})
 MANIFEST_DIR = Path(__file__).resolve().parent / "manifests"
 FORMAT_CHECKER = FormatChecker()
 MACHINE_SBIS_SUB = "machine:sbis-sync"
+MACHINE_ARTICLE_SUB = "machine:article-sync"
 
 
 class AuthError(Exception):
@@ -51,6 +52,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
 }
 
 MACHINE_SBIS_PERMISSIONS = frozenset({Permission.READ, Permission.EDIT})
+MACHINE_ARTICLE_PERMISSIONS = frozenset({Permission.READ, Permission.EDIT})
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +73,14 @@ class Principal:
     def is_sbis_machine(self) -> bool:
         return self.machine_scope == "sbis-sync"
 
+    @property
+    def is_article_machine(self) -> bool:
+        return self.machine_scope == "article-sync"
+
+    @property
+    def is_machine(self) -> bool:
+        return self.machine_scope is not None
+
 
 def extract_access_token(request: Request, settings: Settings) -> str:
     authorization = request.headers.get("authorization")
@@ -86,33 +96,65 @@ def extract_access_token(request: Request, settings: Settings) -> str:
     return token.strip()
 
 
-def authenticate_sbis_machine_token(
-    token: str, settings: Settings
+def _authenticate_machine_token(
+    token: str,
+    *,
+    expected_secret: str,
+    org_id: str,
+    sub: str,
+    name: str,
+    machine_scope: str,
+    permissions: frozenset[Permission],
 ) -> Principal | None:
-    """Return a scoped machine principal when the bearer matches SBIS_SYNC_SECRET.
-
-    Fail-closed: missing/short/mismatched secret yields None so callers can fall
-    back to Office JWT auth. Never grants publish/rollback.
-    """
-    expected = settings.sbis_sync_secret.strip()
+    """Fail-closed constant-time machine secret check. Never grants publish/rollback."""
+    expected = expected_secret.strip()
     if len(expected) < 32:
         return None
     provided = token.strip()
     if len(provided) != len(expected):
-        # Keep a constant-time compare for equal-length buffers only.
         dummy = expected.encode("utf-8")
         hmac.compare_digest(dummy, dummy)
         return None
     if not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
         return None
     return Principal(
-        sub=MACHINE_SBIS_SUB,
-        org_id=settings.sbis_sync_org_id.strip() or "wcb",
+        sub=sub,
+        org_id=org_id.strip() or "wcb",
         email="",
-        name="SBIS sync",
+        name=name,
         role="machine",
-        permissions=MACHINE_SBIS_PERMISSIONS,
+        permissions=permissions,
+        machine_scope=machine_scope,
+    )
+
+
+def authenticate_sbis_machine_token(
+    token: str, settings: Settings
+) -> Principal | None:
+    """Return a scoped machine principal when the bearer matches SBIS_SYNC_SECRET."""
+    return _authenticate_machine_token(
+        token,
+        expected_secret=settings.sbis_sync_secret,
+        org_id=settings.sbis_sync_org_id,
+        sub=MACHINE_SBIS_SUB,
+        name="SBIS sync",
         machine_scope="sbis-sync",
+        permissions=MACHINE_SBIS_PERMISSIONS,
+    )
+
+
+def authenticate_article_machine_token(
+    token: str, settings: Settings
+) -> Principal | None:
+    """Return a scoped machine principal when the bearer matches ARTICLE_SYNC_SECRET."""
+    return _authenticate_machine_token(
+        token,
+        expected_secret=settings.article_sync_secret,
+        org_id=settings.article_sync_org_id,
+        sub=MACHINE_ARTICLE_SUB,
+        name="Article sync",
+        machine_scope="article-sync",
+        permissions=MACHINE_ARTICLE_PERMISSIONS,
     )
 
 
@@ -197,6 +239,11 @@ def load_catalog_taxonomy_schema() -> dict[str, Any]:
 
 def load_product_schema() -> dict[str, Any]:
     path = MANIFEST_DIR / "worldcashbox" / "product_v1.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def load_article_schema() -> dict[str, Any]:
+    path = MANIFEST_DIR / "worldcashbox" / "article_v1.json"
     return json.loads(path.read_text(encoding="utf-8"))
 
 

@@ -23,6 +23,7 @@ from app.models import (
     OUTBOX_TOPIC_RELEASE_DELIVER,
     PreviewSnapshot,
     RELEASE_ENVIRONMENT_PRODUCTION,
+    RELEASE_STREAM_BLOG,
     RELEASE_STREAM_CATALOG,
     RELEASE_STREAM_CONTENT,
     Release,
@@ -61,10 +62,14 @@ CATALOG_TAXONOMY_ENTRY_KEY = "catalog:taxonomy"
 CATALOG_TAXONOMY_SCHEMA_VERSION = 1
 PRODUCT_CONTENT_TYPE = "product"
 PRODUCT_SCHEMA_VERSION = 1
+ARTICLE_CONTENT_TYPE = "article"
+ARTICLE_SCHEMA_VERSION = 1
 RENDERER_CONTRACT_V1 = "worldcashbox@1"
 RENDERER_CONTRACT_V2 = "worldcashbox@2"
 RENDERER_CONTRACT_CATALOG = "worldcashbox-catalog@1"
+RENDERER_CONTRACT_BLOG = "worldcashbox-blog@1"
 PRODUCT_ID_RE = re.compile(r"^[A-Za-z0-9._:-]+$")
+ARTICLE_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
 class ServiceError(Exception):
@@ -724,6 +729,311 @@ class SitesService:
             "unchanged": unchanged,
             "revision_ids": created_revisions,
         }
+
+    def list_articles(self, org_id: str, site_key: str):
+        site = self._require_site(org_id, site_key)
+        content_type = self.content_types.get(
+            org_id, site.id, ARTICLE_CONTENT_TYPE, ARTICLE_SCHEMA_VERSION
+        )
+        if content_type is None:
+            raise ServiceError(
+                404, "content_type_not_found", "article@1 is not configured for this site"
+            )
+        entries = list(
+            self.db.scalars(
+                select(Entry).where(
+                    Entry.org_id == org_id,
+                    Entry.site_id == site.id,
+                    Entry.content_type_id == content_type.id,
+                    Entry.archived_at.is_(None),
+                ).order_by(Entry.entry_key.asc())
+            ).all()
+        )
+        rows = []
+        for entry in entries:
+            head = self.revisions.get_head(org_id, entry.id)
+            if head is not None:
+                rows.append((entry, head))
+        return site, content_type, rows
+
+    def get_article(self, org_id: str, site_key: str, slug: str):
+        if not isinstance(slug, str) or not ARTICLE_SLUG_RE.fullmatch(slug):
+            raise ServiceError(422, "article_slug_invalid", "Article slug is invalid")
+        site = self._require_site(org_id, site_key)
+        content_type = self.content_types.get(
+            org_id, site.id, ARTICLE_CONTENT_TYPE, ARTICLE_SCHEMA_VERSION
+        )
+        if content_type is None:
+            raise ServiceError(
+                404, "content_type_not_found", "article@1 is not configured for this site"
+            )
+        entry = self.entries.get_by_key(
+            org_id, site.id, content_type.id, f"article:{slug}"
+        )
+        if entry is None or entry.archived_at is not None:
+            raise ServiceError(404, "entry_not_found", "Article entry not found")
+        return site, content_type, entry, self.revisions.get_head(org_id, entry.id)
+
+    def upsert_article(
+        self,
+        *,
+        org_id: str,
+        site_key: str,
+        actor_sub: str,
+        payload: dict[str, Any],
+        request_id: str,
+    ) -> dict[str, Any]:
+        """Idempotent single-article upsert. Never publishes or bulk-deletes."""
+        if not isinstance(payload, dict):
+            raise ServiceError(422, "article_invalid", "Article payload must be an object")
+        slug = payload.get("slug")
+        if not isinstance(slug, str) or not ARTICLE_SLUG_RE.fullmatch(slug):
+            raise ServiceError(422, "article_slug_invalid", "Article slug is invalid")
+        site = self._require_site(org_id, site_key)
+        content_type = self.content_types.get(
+            org_id, site.id, ARTICLE_CONTENT_TYPE, ARTICLE_SCHEMA_VERSION
+        )
+        if content_type is None:
+            raise ServiceError(
+                404, "content_type_not_found", "article@1 is not configured for this site"
+            )
+        entry_key = f"article:{slug}"
+        try:
+            entry = self.entries.get_by_key(
+                org_id, site.id, content_type.id, entry_key, for_update=True
+            )
+            if entry is not None and entry.archived_at is not None:
+                raise ServiceError(
+                    409,
+                    "entry_archived",
+                    "Archived articles cannot be upserted; restore is not supported via sync",
+                    details={"slug": slug},
+                )
+            head = self.revisions.get_head(org_id, entry.id) if entry is not None else None
+            next_payload = copy.deepcopy(payload)
+            schema_errors = validate_payload(content_type.json_schema, next_payload)
+            if schema_errors:
+                raise ServiceError(
+                    422,
+                    "validation_failed",
+                    "Article payload failed schema validation",
+                    details={"fields": schema_errors, "slug": slug},
+                )
+            if head is None:
+                if entry is None:
+                    entry = Entry(
+                        org_id=org_id,
+                        site_id=site.id,
+                        content_type_id=content_type.id,
+                        entry_key=entry_key,
+                    )
+                    self.db.add(entry)
+                    try:
+                        self.db.flush()
+                    except IntegrityError:
+                        self.db.rollback()
+                        raise ServiceError(
+                            409, "revision_conflict", "Article was already created"
+                        ) from None
+                revision = self.revisions.create(
+                    org_id=org_id,
+                    entry_id=entry.id,
+                    number=1,
+                    payload=next_payload,
+                    payload_checksum=payload_checksum(next_payload),
+                    base_revision_id=None,
+                    created_by=actor_sub,
+                )
+                status = "created"
+            else:
+                if head.payload.get("slug") != slug or next_payload.get("slug") != slug:
+                    raise ServiceError(
+                        422,
+                        "article_slug_immutable",
+                        "Article slug is immutable",
+                        details={"slug": slug},
+                    )
+                if payload_checksum(next_payload) == head.payload_checksum:
+                    self.audit.create(
+                        org_id=org_id,
+                        site_id=site.id,
+                        actor_sub=actor_sub,
+                        action="article.upsert",
+                        entity_type="entry",
+                        entity_id=str(entry.id),
+                        result="success",
+                        request_id=request_id,
+                        metadata={
+                            "slug": slug,
+                            "status": "unchanged",
+                            "revision_id": str(head.id),
+                        },
+                    )
+                    self.db.commit()
+                    return {
+                        "status": "unchanged",
+                        "slug": slug,
+                        "entry_id": str(entry.id),
+                        "revision_id": str(head.id),
+                        "revision_number": head.number,
+                    }
+                revision = self.revisions.create(
+                    org_id=org_id,
+                    entry_id=entry.id,
+                    number=head.number + 1,
+                    payload=next_payload,
+                    payload_checksum=payload_checksum(next_payload),
+                    base_revision_id=head.id,
+                    created_by=actor_sub,
+                )
+                status = "updated"
+            self.audit.create(
+                org_id=org_id,
+                site_id=site.id,
+                actor_sub=actor_sub,
+                action="article.upsert",
+                entity_type="entry",
+                entity_id=str(entry.id),
+                result="success",
+                request_id=request_id,
+                metadata={
+                    "slug": slug,
+                    "status": status,
+                    "revision_id": str(revision.id),
+                },
+            )
+            self.db.commit()
+        except ServiceError:
+            self.db.rollback()
+            raise
+        except Exception:
+            self.db.rollback()
+            raise
+        return {
+            "status": status,
+            "slug": slug,
+            "entry_id": str(entry.id),
+            "revision_id": str(revision.id),
+            "revision_number": revision.number,
+        }
+
+    def archive_article(
+        self,
+        *,
+        org_id: str,
+        site_key: str,
+        actor_sub: str,
+        slug: str,
+        expected_revision_id: uuid.UUID | None,
+        request_id: str,
+    ):
+        site, _, entry, head = self.get_article(org_id, site_key, slug)
+        locked = self.entries.lock_by_id(org_id, entry.id)
+        if locked is None or locked.site_id != site.id or locked.archived_at is not None:
+            raise ServiceError(404, "entry_not_found", "Article entry not found")
+        current = self.revisions.get_head(org_id, locked.id)
+        if current is None:
+            raise ServiceError(404, "entry_not_found", "Article entry not found")
+        if expected_revision_id is not None and current.id != expected_revision_id:
+            raise ServiceError(
+                409,
+                "revision_conflict",
+                "Article was already changed",
+                details={
+                    "expected": str(expected_revision_id),
+                    "actual": str(current.id),
+                },
+            )
+        locked.archived_at = datetime.now(timezone.utc)
+        self.audit.create(
+            org_id=org_id,
+            site_id=site.id,
+            actor_sub=actor_sub,
+            action="entry.archive",
+            entity_type="entry",
+            entity_id=str(locked.id),
+            result="success",
+            request_id=request_id,
+            metadata={"entry_key": locked.entry_key, "revision_id": str(current.id)},
+        )
+        self.db.commit()
+        self.db.refresh(locked)
+        return site, locked, current
+
+    def create_blog_release(
+        self,
+        *,
+        org_id: str,
+        site_key: str,
+        actor_sub: str,
+        expected_observed_release_id: uuid.UUID | None,
+        request_id: str,
+    ) -> tuple[Release, list[ReleaseItem]]:
+        site = self._require_release_site(org_id, site_key)
+        article_type = self.content_types.get(
+            org_id, site.id, ARTICLE_CONTENT_TYPE, ARTICLE_SCHEMA_VERSION
+        )
+        if article_type is None:
+            raise ServiceError(404, "content_type_not_found", "article@1 is not configured")
+        article_entries = list(
+            self.db.scalars(
+                select(Entry)
+                .where(
+                    Entry.org_id == org_id,
+                    Entry.site_id == site.id,
+                    Entry.content_type_id == article_type.id,
+                    Entry.archived_at.is_(None),
+                )
+                .order_by(Entry.entry_key.asc())
+            ).all()
+        )
+        if not article_entries:
+            raise ServiceError(
+                422, "blog_articles_required", "At least one article revision is required"
+            )
+        resolved: list[tuple[Any, Entry, Any]] = []
+        slugs: set[str] = set()
+        for entry in article_entries:
+            head = self.revisions.get_head(org_id, entry.id)
+            if head is None:
+                raise ServiceError(
+                    422,
+                    "blog_article_revision_required",
+                    f"Article entry {entry.entry_key} has no revision",
+                )
+            slug = head.payload.get("slug")
+            expected_key = f"article:{slug}"
+            if not isinstance(slug, str) or entry.entry_key != expected_key:
+                raise ServiceError(
+                    422,
+                    "blog_article_key_mismatch",
+                    "Article entry_key must match payload.slug",
+                )
+            if slug in slugs:
+                raise ServiceError(
+                    422, "blog_article_duplicate", "Blog articles must have unique slugs"
+                )
+            slugs.add(slug)
+            resolved.append(
+                self._resolve_current_release_revision(
+                    org_id, site.id, article_type, entry, head.id
+                )
+            )
+        return self._create_release_transaction(
+            org_id=org_id,
+            site=site,
+            resolved_items=resolved,
+            actor_sub=actor_sub,
+            expected_observed_release_id=expected_observed_release_id,
+            request_id=request_id,
+            audit_action="release.create",
+            rollback_of_id=None,
+            snapshot_entries=None,
+            snapshot_assets=[],
+            require_current_revisions=True,
+            stream=RELEASE_STREAM_BLOG,
+            renderer_contract=RENDERER_CONTRACT_BLOG,
+        )
 
     def create_page_home_preview(
         self, *, org_id: str, site_key: str, actor_sub: str,
@@ -1494,6 +1804,8 @@ class SitesService:
         max_bytes = (
             self.settings.release_catalog_snapshot_max_bytes
             if stream == RELEASE_STREAM_CATALOG
+            else self.settings.release_blog_snapshot_max_bytes
+            if stream == RELEASE_STREAM_BLOG
             else self.settings.release_snapshot_max_bytes
         )
         if len(canonical_json_bytes(snapshot)) > max_bytes:
@@ -1724,7 +2036,12 @@ class SitesService:
             or snapshot.get("site_key") != site.site_key
             or snapshot.get("environment") != RELEASE_ENVIRONMENT_PRODUCTION
             or snapshot.get("renderer_contract")
-            not in {RENDERER_CONTRACT_V1, RENDERER_CONTRACT_V2, RENDERER_CONTRACT_CATALOG}
+            not in {
+                RENDERER_CONTRACT_V1,
+                RENDERER_CONTRACT_V2,
+                RENDERER_CONTRACT_CATALOG,
+                RENDERER_CONTRACT_BLOG,
+            }
             or not isinstance(entries, list)
             or not entries
             or not isinstance(assets, list)
@@ -1751,6 +2068,11 @@ class SitesService:
                     index > 0
                     and content_key == PRODUCT_CONTENT_TYPE
                     and schema_version == PRODUCT_SCHEMA_VERSION
+                )
+            elif contract == RENDERER_CONTRACT_BLOG:
+                valid_position = (
+                    content_key == ARTICLE_CONTENT_TYPE
+                    and schema_version == ARTICLE_SCHEMA_VERSION
                 )
             else:
                 valid_position = (
@@ -1801,6 +2123,11 @@ class SitesService:
                 or resolved[0][0].key != CATALOG_TAXONOMY_CONTENT_TYPE
                 or any(item[0].key != PRODUCT_CONTENT_TYPE for item in resolved[1:])
             ):
+                raise ServiceError(409, "release_snapshot_invalid", "Target snapshot is invalid")
+        elif contract == RENDERER_CONTRACT_BLOG:
+            if not resolved or any(item[0].key != ARTICLE_CONTENT_TYPE for item in resolved):
+                raise ServiceError(409, "release_snapshot_invalid", "Target snapshot is invalid")
+            if assets:
                 raise ServiceError(409, "release_snapshot_invalid", "Target snapshot is invalid")
         elif resolved[0][0].schema_version != PAGE_HOME_V2_SCHEMA_VERSION:
             raise ServiceError(409, "release_snapshot_invalid", "Target snapshot is invalid")

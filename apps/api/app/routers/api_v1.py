@@ -18,6 +18,8 @@ from app.deps import (
     require_rollback,
     require_sbis_sync_edit,
     assert_sbis_machine_scope,
+    require_article_sync_edit,
+    assert_article_machine_scope,
     request_id_dep,
     media_service,
     sites_service,
@@ -25,7 +27,11 @@ from app.deps import (
 from app.schemas import (
     AuditEventOut,
     ArchiveEntryRequest,
+    ArchiveArticleRequest,
+    ArticleUpsertOut,
+    ArticleUpsertRequest,
     ContentTypeOut,
+    CreateBlogReleaseRequest,
     CreateCatalogReleaseRequest,
     CreateOptionalBaseRevisionRequest,
     CreateReleaseRequest,
@@ -668,6 +674,255 @@ def archive_product(
             status_code=exc.status_code, code=exc.code, message=exc.message,
             request_id=request_id, details=exc.details,
         )
+
+
+@router.get("/sites/{site_key}/articles", response_model=list[EntryOut])
+def list_articles(
+    site_key: str,
+    principal: Principal = Depends(require_read),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        site, content_type, rows = service.list_articles(principal.org_id, site_key)
+        return [_entry_out(site, content_type, entry, head) for entry, head in rows]
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+
+
+@router.get("/sites/{site_key}/articles/{slug}", response_model=EntryOut)
+def get_article(
+    site_key: str,
+    slug: str,
+    principal: Principal = Depends(require_read),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        site, content_type, entry, head = service.get_article(
+            principal.org_id, site_key, slug
+        )
+        return _entry_out(site, content_type, entry, head)
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+
+
+@router.post("/sites/{site_key}/articles/upsert", response_model=ArticleUpsertOut)
+def upsert_article(
+    site_key: str,
+    body: ArticleUpsertRequest,
+    principal: Principal = Depends(require_article_sync_edit),
+    settings: Settings = Depends(settings_dep),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    assert_article_machine_scope(principal, site_key, settings)
+    try:
+        result = service.upsert_article(
+            org_id=principal.org_id,
+            site_key=site_key,
+            actor_sub=principal.sub,
+            payload=body.article,
+            request_id=request_id,
+        )
+        return ArticleUpsertOut(**result)
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+
+
+@router.post("/sites/{site_key}/articles/{slug}/archive", response_model=EntryOut)
+def archive_article(
+    site_key: str,
+    slug: str,
+    body: ArchiveArticleRequest,
+    principal: Principal = Depends(require_article_sync_edit),
+    settings: Settings = Depends(settings_dep),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    assert_article_machine_scope(principal, site_key, settings)
+    try:
+        site, entry, head = service.archive_article(
+            org_id=principal.org_id,
+            site_key=site_key,
+            actor_sub=principal.sub,
+            slug=slug,
+            expected_revision_id=body.expected_revision_id,
+            request_id=request_id,
+        )
+        content_type = service.content_types.get(
+            principal.org_id, site.id, "article", 1
+        )
+        if content_type is None:
+            raise ServiceError(404, "content_type_not_found", "article@1 not found")
+        return _entry_out(site, content_type, entry, head)
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+
+
+@router.get("/sites/{site_key}/blog/releases", response_model=list[ReleaseOut])
+def list_blog_releases(
+    site_key: str,
+    principal: Principal = Depends(require_read),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        rows = service.list_releases(principal.org_id, site_key, stream="blog")
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+    return [_release_out(release, items) for release, items in rows]
+
+
+@router.post("/sites/{site_key}/blog/releases", response_model=ReleaseOut)
+def create_blog_release(
+    site_key: str,
+    body: CreateBlogReleaseRequest,
+    principal: Principal = Depends(require_publish),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        release, items = service.create_blog_release(
+            org_id=principal.org_id,
+            site_key=site_key,
+            actor_sub=principal.sub,
+            expected_observed_release_id=body.expected_observed_release_id,
+            request_id=request_id,
+        )
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+    return _release_out(release, items)
+
+
+@router.post(
+    "/sites/{site_key}/blog/releases/{release_id}/rollback",
+    response_model=ReleaseOut,
+)
+def rollback_blog_release(
+    site_key: str,
+    release_id: uuid.UUID,
+    body: RollbackReleaseRequest,
+    principal: Principal = Depends(require_rollback),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        target = service.releases.get_by_id(
+            principal.org_id,
+            service._require_release_site(principal.org_id, site_key).id,
+            release_id,
+        )
+        if target is None or getattr(target, "stream", "content") != "blog":
+            raise ServiceError(404, "release_not_found", "Blog release not found")
+        release, items = service.rollback_release(
+            org_id=principal.org_id,
+            site_key=site_key,
+            actor_sub=principal.sub,
+            target_release_id=release_id,
+            expected_observed_release_id=body.expected_observed_release_id,
+            request_id=request_id,
+        )
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+    return _release_out(release, items)
+
+
+@router.post(
+    "/sites/{site_key}/blog/releases/{release_id}/retry",
+    response_model=ReleaseOut,
+)
+def retry_blog_release(
+    site_key: str,
+    release_id: uuid.UUID,
+    principal: Principal = Depends(require_publish),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        target = service.releases.get_by_id(
+            principal.org_id,
+            service._require_release_site(principal.org_id, site_key).id,
+            release_id,
+        )
+        if target is None or getattr(target, "stream", "content") != "blog":
+            raise ServiceError(404, "release_not_found", "Blog release not found")
+        release, items = service.retry_release(
+            org_id=principal.org_id,
+            site_key=site_key,
+            actor_sub=principal.sub,
+            release_id=release_id,
+            request_id=request_id,
+        )
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+    return _release_out(release, items)
+
+
+@router.get("/sites/{site_key}/blog/deployment", response_model=DeploymentOut)
+def get_blog_deployment(
+    site_key: str,
+    principal: Principal = Depends(require_read),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        _, environment, desired, observed, sync_state = service.get_deployment(
+            principal.org_id, site_key, stream="blog"
+        )
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+    return DeploymentOut(
+        desired=(
+            DesiredReleaseOut(
+                id=desired.id,
+                number=desired.number,
+                status=desired.status,
+                manifest_checksum=desired.manifest_checksum,
+                created_at=desired.created_at,
+            )
+            if desired is not None
+            else None
+        ),
+        observed=(
+            ObservedDeploymentOut(
+                release_id=observed.release_id,
+                manifest_checksum=observed.manifest_checksum,
+                observed_at=observed.observed_at,
+            )
+            if observed is not None
+            else None
+        ),
+        sync_state=sync_state,
+        environment=environment,
+    )
 
 
 @router.get("/sites/{site_key}/catalog/releases", response_model=list[ReleaseOut])

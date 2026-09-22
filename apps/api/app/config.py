@@ -58,10 +58,20 @@ class Settings(BaseSettings):
     release_catalog_delivery_secret: str = ""
     release_catalog_receive_path: str = "/api/cms-catalog-release/receive"
     release_catalog_deployment_path: str = "/api/cms-catalog-release/deployment"
+    release_blog_snapshot_max_bytes: int = Field(
+        default=5_242_880, ge=65_536, le=20_971_520
+    )
+    release_blog_delivery_secret: str = ""
+    release_blog_receive_path: str = "/api/cms-blog-release/receive"
+    release_blog_deployment_path: str = "/api/cms-blog-release/deployment"
     # Site→CMS SBIS machine credential. Scoped to catalog sync only; never publish.
     sbis_sync_secret: str = ""
     sbis_sync_org_id: str = "wcb"
     sbis_sync_site_key: str = "worldcashbox"
+    # Content Hub→CMS article machine credential. Scoped to article upsert/archive only.
+    article_sync_secret: str = ""
+    article_sync_org_id: str = "wcb"
+    article_sync_site_key: str = "worldcashbox"
 
     media_s3_endpoint_url: str = ""
     media_s3_region: str = ""
@@ -163,6 +173,21 @@ class Settings(BaseSettings):
                     "RELEASE_CATALOG_DELIVERY_SECRET must be distinct from "
                     "PREVIEW_DELIVERY_SECRET"
                 )
+        blog_secret = self.release_blog_delivery_secret.strip()
+        if blog_secret:
+            if len(blog_secret) < 32:
+                raise RuntimeError(
+                    "RELEASE_BLOG_DELIVERY_SECRET must be at least 32 characters"
+                )
+            for other_name, other_value in (
+                ("RELEASE_DELIVERY_SECRET", self.release_delivery_secret),
+                ("PREVIEW_DELIVERY_SECRET", self.preview_delivery_secret),
+                ("RELEASE_CATALOG_DELIVERY_SECRET", self.release_catalog_delivery_secret),
+            ):
+                if other_value.strip() and blog_secret == other_value.strip():
+                    raise RuntimeError(
+                        f"RELEASE_BLOG_DELIVERY_SECRET must be distinct from {other_name}"
+                    )
         sbis_secret = self.sbis_sync_secret.strip()
         if sbis_secret:
             if len(sbis_secret) < 32:
@@ -173,6 +198,7 @@ class Settings(BaseSettings):
                 ("RELEASE_DELIVERY_SECRET", self.release_delivery_secret),
                 ("PREVIEW_DELIVERY_SECRET", self.preview_delivery_secret),
                 ("RELEASE_CATALOG_DELIVERY_SECRET", self.release_catalog_delivery_secret),
+                ("RELEASE_BLOG_DELIVERY_SECRET", self.release_blog_delivery_secret),
             ):
                 if other_value.strip() and sbis_secret == other_value.strip():
                     raise RuntimeError(
@@ -182,9 +208,32 @@ class Settings(BaseSettings):
                 raise RuntimeError("SBIS_SYNC_ORG_ID must be wcb")
             if self.sbis_sync_site_key.strip() != "worldcashbox":
                 raise RuntimeError("SBIS_SYNC_SITE_KEY must be worldcashbox")
+        article_secret = self.article_sync_secret.strip()
+        if article_secret:
+            if len(article_secret) < 32:
+                raise RuntimeError(
+                    "ARTICLE_SYNC_SECRET must be at least 32 characters"
+                )
+            for other_name, other_value in (
+                ("RELEASE_DELIVERY_SECRET", self.release_delivery_secret),
+                ("PREVIEW_DELIVERY_SECRET", self.preview_delivery_secret),
+                ("RELEASE_CATALOG_DELIVERY_SECRET", self.release_catalog_delivery_secret),
+                ("RELEASE_BLOG_DELIVERY_SECRET", self.release_blog_delivery_secret),
+                ("SBIS_SYNC_SECRET", self.sbis_sync_secret),
+            ):
+                if other_value.strip() and article_secret == other_value.strip():
+                    raise RuntimeError(
+                        f"ARTICLE_SYNC_SECRET must be distinct from {other_name}"
+                    )
+            if self.article_sync_org_id.strip() != "wcb":
+                raise RuntimeError("ARTICLE_SYNC_ORG_ID must be wcb")
+            if self.article_sync_site_key.strip() != "worldcashbox":
+                raise RuntimeError("ARTICLE_SYNC_SITE_KEY must be worldcashbox")
         for path_name, path_value in (
             ("RELEASE_CATALOG_RECEIVE_PATH", self.release_catalog_receive_path),
             ("RELEASE_CATALOG_DEPLOYMENT_PATH", self.release_catalog_deployment_path),
+            ("RELEASE_BLOG_RECEIVE_PATH", self.release_blog_receive_path),
+            ("RELEASE_BLOG_DEPLOYMENT_PATH", self.release_blog_deployment_path),
         ):
             value = path_value.strip()
             if not value.startswith("/") or "://" in value or ".." in value:
@@ -248,6 +297,26 @@ class Settings(BaseSettings):
                 "RELEASE_DELIVERY_SECRET"
             )
 
+        blog_secret = self.release_blog_delivery_secret.strip()
+        if not blog_secret:
+            raise RuntimeError(
+                "RELEASE_BLOG_DELIVERY_SECRET is required for the release worker"
+            )
+        if len(blog_secret) < 32:
+            raise RuntimeError(
+                "RELEASE_BLOG_DELIVERY_SECRET must be at least 32 characters"
+            )
+        if blog_secret == secret:
+            raise RuntimeError(
+                "RELEASE_BLOG_DELIVERY_SECRET must be distinct from "
+                "RELEASE_DELIVERY_SECRET"
+            )
+        if blog_secret == catalog_secret:
+            raise RuntimeError(
+                "RELEASE_BLOG_DELIVERY_SECRET must be distinct from "
+                "RELEASE_CATALOG_DELIVERY_SECRET"
+            )
+
         preview = self.preview_delivery_secret.strip()
         if preview and secret == preview:
             raise RuntimeError(
@@ -256,6 +325,11 @@ class Settings(BaseSettings):
         if preview and catalog_secret == preview:
             raise RuntimeError(
                 "RELEASE_CATALOG_DELIVERY_SECRET must be distinct from "
+                "PREVIEW_DELIVERY_SECRET"
+            )
+        if preview and blog_secret == preview:
+            raise RuntimeError(
+                "RELEASE_BLOG_DELIVERY_SECRET must be distinct from "
                 "PREVIEW_DELIVERY_SECRET"
             )
 

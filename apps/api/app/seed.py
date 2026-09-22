@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.models import ContentType, Entry, Revision, SiteRef
 from app.security import (
+    load_article_schema,
     load_catalog_taxonomy_schema,
     load_page_home_schema,
     load_product_schema,
@@ -149,6 +150,26 @@ PRODUCT_UI_SCHEMA = {
     "read_only": {"id": True},
 }
 
+ARTICLE_UI_SCHEMA = {
+    "renderer_contract": "worldcashbox-blog@1",
+    "order": [
+        "slug", "title", "description", "publishedAt", "updatedAt",
+        "keywords", "coverImage", "sections", "faq",
+    ],
+    "widgets": {
+        "slug": "text",
+        "title": "text",
+        "description": "textarea",
+        "publishedAt": "date",
+        "updatedAt": "date",
+        "keywords": "string_list",
+        "coverImage": "text",
+        "sections": "article_sections",
+        "faq": "faq_list",
+    },
+    "read_only": {"slug": True},
+}
+
 PAGE_HOME_DEFAULT_PAYLOAD = {
     "hero": {
         "eyebrow": "Инновационные решения для бизнеса",
@@ -245,6 +266,10 @@ def seed(session=None) -> dict[str, str]:
             db, site, key="product", schema_version=1,
             schema=load_product_schema(), ui_schema=PRODUCT_UI_SCHEMA,
         )
+        article_type, article_checksum = _register_content_type(
+            db, site, key="article", schema_version=1,
+            schema=load_article_schema(), ui_schema=ARTICLE_UI_SCHEMA,
+        )
 
         if own_session:
             db.commit()
@@ -270,6 +295,8 @@ def seed(session=None) -> dict[str, str]:
             "catalog_taxonomy_schema_checksum": taxonomy_checksum,
             "product_content_type_id": str(product_type.id),
             "product_schema_checksum": product_checksum,
+            "article_content_type_id": str(article_type.id),
+            "article_schema_checksum": article_checksum,
         }
     finally:
         if own_session:

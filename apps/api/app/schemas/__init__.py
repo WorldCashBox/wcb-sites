@@ -195,6 +195,26 @@ class BulkUpsertProductsOut(BaseModel):
     revision_ids: list[str] = Field(default_factory=list)
 
 
+class CreateBlogReleaseRequest(BaseModel):
+    expected_observed_release_id: uuid.UUID | None = None
+
+
+class ArticleUpsertRequest(BaseModel):
+    article: dict[str, Any]
+
+
+class ArticleUpsertOut(BaseModel):
+    status: str
+    slug: str
+    entry_id: str
+    revision_id: str
+    revision_number: int
+
+
+class ArchiveArticleRequest(BaseModel):
+    expected_revision_id: uuid.UUID | None = None
+
+
 class DesiredReleaseOut(BaseModel):
     id: uuid.UUID
     number: int
