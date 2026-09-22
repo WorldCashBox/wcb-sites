@@ -14,5 +14,6 @@
 - Release storage must stay outside the target Git checkout and must never
   write or remove legacy products, promotions, or article JSON.
 - UI uses Office httpOnly cookie SSO; optional in-memory dev token only when NEXT_PUBLIC_SITES_ALLOW_DEV_TOKEN=1 (forbidden in production).
+- Web chrome follows Office/Hub: snapshot `@wcb/ui` in `apps/web/vendor/wcb-ui`, shell sidebar, Onest, theme toggle. After editing canon UI, run `python scripts/sync_consumers.py` from `internal/platform/ui` and commit the Sites vendor snapshot.
 - Integration tests may DROP/TRUNCATE only disposable databases whose name ends with `_test`.
 - Do not edit UI canon from here.

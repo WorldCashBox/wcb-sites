@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useState } from 'react'
 import { ApiError, apiFetch } from '@/lib/api'
-import { Field, StatusBanner } from '@/components/ui'
+import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
 
 type TaxonomyPayload = {
   categories: Array<{
@@ -84,32 +84,21 @@ export function TaxonomyEditor() {
   }
 
   return (
-    <section style={{ marginTop: 40 }} aria-labelledby="taxonomy-heading">
-      <h2 id="taxonomy-heading" style={{ fontSize: 20 }}>
-        Каталог — taxonomy
-      </h2>
+    <Panel title="Таксономия" headingId="taxonomy-heading">
       {message ? <StatusBanner tone={tone}>{message}</StatusBanner> : null}
-      <form onSubmit={save} style={{ display: 'grid', gap: 12, marginTop: 12 }}>
+      <form onSubmit={save}>
         <Field
           label="categories JSON"
           value={raw}
           onChange={setRaw}
           multiline
         />
-        <button type="submit" style={buttonStyle} disabled={busy}>
-          Сохранить taxonomy revision
-        </button>
+        <ActionRow>
+          <button type="submit" className="btn btn-primary" disabled={busy}>
+            Сохранить taxonomy revision
+          </button>
+        </ActionRow>
       </form>
-    </section>
+    </Panel>
   )
 }
-
-const buttonStyle = {
-  border: 'none',
-  borderRadius: 8,
-  padding: '10px 14px',
-  background: '#1f4b6e',
-  color: '#fff',
-  fontSize: 14,
-  cursor: 'pointer',
-} as const

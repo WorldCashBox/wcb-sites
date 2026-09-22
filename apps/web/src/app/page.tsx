@@ -13,7 +13,8 @@ import {
   officeLoginUrl,
   setDevToken,
 } from '@/lib/api'
-import { Field, PageShell, StatusBanner } from '@/components/ui'
+import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
+import { SitesShell, type SitesSection } from '@/components/SitesShell'
 import { HeroEditor } from '@/components/hero-editor'
 import { PromotionsEditor } from '@/components/promotions-editor'
 import { ReleasePanel } from '@/components/release-panel'
@@ -32,12 +33,13 @@ type UiState =
   | 'unauthorized'
 
 export default function HomePage() {
+  const [section, setSection] = useState<SitesSection>('settings')
   const [tokenInput, setTokenInput] = useState('')
   const [sites, setSites] = useState<Site[]>([])
   const [entry, setEntry] = useState<EntryResponse | null>(null)
   const [form, setForm] = useState<SiteSettingsPayload>(emptyPayload())
   const [state, setState] = useState<UiState>('loading')
-  const [message, setMessage] = useState<string>('')
+  const [message, setMessage] = useState('')
   const [fieldErrors, setFieldErrors] = useState<
     Array<{ path: string; message: string }>
   >([])
@@ -194,157 +196,184 @@ export default function HomePage() {
     state === 'saving'
 
   return (
-    <PageShell title="site_settings · worldcashbox">
+    <SitesShell section={section} onSectionChange={setSection}>
       {allowDevToken && (
-        <form onSubmit={onDevTokenSubmit} style={{ marginBottom: 20 }}>
-          <StatusBanner tone="warning">
-            Development-only: in-memory Bearer override. Primary auth is Office
-            cookie <code>wcb_access</code>. Current memory token:{' '}
-            {getDevToken() ? 'set' : 'empty'}.
-          </StatusBanner>
-          <Field
-            label="Dev access token (memory only)"
-            value={tokenInput}
-            onChange={setTokenInput}
-            multiline
-          />
-          <button type="submit" style={buttonStyle}>
-            Apply memory token and reload
-          </button>
-        </form>
+        <Panel
+          title="Dev token"
+          lead="Только для локальной разработки. Основной вход — cookie Office."
+          headingId="dev-token-heading"
+        >
+          <form onSubmit={onDevTokenSubmit}>
+            <StatusBanner tone="warning">
+              Development-only: in-memory Bearer override. Current memory token:{' '}
+              {getDevToken() ? 'set' : 'empty'}.
+            </StatusBanner>
+            <Field
+              label="Dev access token (memory only)"
+              value={tokenInput}
+              onChange={setTokenInput}
+              multiline
+            />
+            <ActionRow>
+              <button type="submit" className="btn btn-primary">
+                Apply memory token and reload
+              </button>
+            </ActionRow>
+          </form>
+        </Panel>
       )}
 
-      {state === 'loading' && <StatusBanner tone="info">Загрузка…</StatusBanner>}
-      {state === 'empty' && <StatusBanner tone="info">{message}</StatusBanner>}
-      {state === 'error' && <StatusBanner tone="error">{message}</StatusBanner>}
-      {state === 'saved' && <StatusBanner tone="success">{message}</StatusBanner>}
       {state === 'unauthorized' && (
         <StatusBanner tone="warning">
           {message}
-          <div style={{ marginTop: 10 }}>
-            <a href={loginHref} style={{ color: '#1f4b6e' }}>
+          <div className="sites-actions" style={{ marginTop: 8 }}>
+            <a className="btn btn-primary" href={loginHref}>
               Войти через Office
             </a>
           </div>
         </StatusBanner>
       )}
-      {state === 'conflict' && (
-        <StatusBanner tone="warning">
-          {message}
-          {conflict?.expected && conflict?.actual && (
-            <div style={{ marginTop: 8 }}>
-              expected: <code>{conflict.expected}</code>
-              <br />
-              actual: <code>{conflict.actual}</code>
-            </div>
+
+      {section === 'settings' && (
+        <div className="sites-stack">
+          {state === 'loading' && (
+            <StatusBanner tone="info">Загрузка…</StatusBanner>
           )}
-        </StatusBanner>
-      )}
-      {state === 'saving' && <StatusBanner tone="info">Сохранение…</StatusBanner>}
+          {state === 'empty' && <StatusBanner tone="info">{message}</StatusBanner>}
+          {state === 'error' && <StatusBanner tone="error">{message}</StatusBanner>}
+          {state === 'saved' && (
+            <StatusBanner tone="success">{message}</StatusBanner>
+          )}
+          {state === 'conflict' && (
+            <StatusBanner tone="warning">
+              {message}
+              {conflict?.expected && conflict?.actual && (
+                <div style={{ marginTop: 8 }}>
+                  expected: <code>{conflict.expected}</code>
+                  <br />
+                  actual: <code>{conflict.actual}</code>
+                </div>
+              )}
+            </StatusBanner>
+          )}
+          {state === 'saving' && (
+            <StatusBanner tone="info">Сохранение…</StatusBanner>
+          )}
 
-      {sites.length > 0 && (
-        <section style={{ marginBottom: 20 }}>
-          <h2 style={{ fontSize: 16, marginBottom: 8 }}>Доступные сайты</h2>
-          <ul>
-            {sites.map((site) => (
-              <li key={site.id}>
-                {site.name} <code>({site.site_key})</code>
-              </li>
-            ))}
-          </ul>
-        </section>
+          {sites.length > 0 && (
+            <Panel title="Доступные сайты" headingId="sites-list-heading">
+              <ul className="sites-list">
+                {sites.map((site) => (
+                  <li key={site.id} className="sites-list__item">
+                    {site.name}{' '}
+                    <code className="muted">({site.site_key})</code>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+          )}
+
+          {entry?.current_revision && (
+            <p className="sites-meta">
+              Текущая revision #{entry.current_revision.number} ·{' '}
+              <code>{entry.current_revision.id}</code>
+            </p>
+          )}
+
+          {fieldErrors.length > 0 && (
+            <StatusBanner tone="error">
+              <ul style={{ margin: 0, paddingLeft: 18 }}>
+                {fieldErrors.map((item) => (
+                  <li key={`${item.path}-${item.message}`}>
+                    <code>{item.path}</code>: {item.message}
+                  </li>
+                ))}
+              </ul>
+            </StatusBanner>
+          )}
+
+          {showForm && (
+            <Panel
+              title="site_settings"
+              lead="Контакты и адрес на публичном сайте"
+              headingId="settings-form-heading"
+            >
+              <form onSubmit={onSave}>
+                <Field
+                  label="Название бренда"
+                  value={form.brand_name}
+                  onChange={(value) => updateField('brand_name', value)}
+                />
+                <Field
+                  label="Телефон (E.164)"
+                  value={form.phone.e164}
+                  onChange={(value) => updateField('phone.e164', value)}
+                />
+                <Field
+                  label="Телефон (отображение)"
+                  value={form.phone.display}
+                  onChange={(value) => updateField('phone.display', value)}
+                />
+                <Field
+                  label="Email"
+                  value={form.email}
+                  onChange={(value) => updateField('email', value)}
+                />
+                <Field
+                  label="Регион"
+                  value={form.address.region}
+                  onChange={(value) => updateField('address.region', value)}
+                />
+                <Field
+                  label="Город"
+                  value={form.address.locality}
+                  onChange={(value) => updateField('address.locality', value)}
+                />
+                <Field
+                  label="Улица"
+                  value={form.address.street}
+                  onChange={(value) => updateField('address.street', value)}
+                />
+                <Field
+                  label="Офис"
+                  value={form.address.office}
+                  onChange={(value) => updateField('address.office', value)}
+                />
+                <Field
+                  label="Текст в подвале"
+                  value={form.footer.contact_copy}
+                  onChange={(value) => updateField('footer.contact_copy', value)}
+                  multiline
+                />
+                <ActionRow>
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={state === 'saving'}
+                  >
+                    Сохранить новую revision
+                  </button>
+                </ActionRow>
+              </form>
+            </Panel>
+          )}
+        </div>
       )}
 
-      {entry?.current_revision && (
-        <section style={{ marginBottom: 16 }}>
-          <p style={{ margin: 0, color: '#445466' }}>
-            Текущая revision #{entry.current_revision.number} ·{' '}
-            <code>{entry.current_revision.id}</code>
-          </p>
-        </section>
+      {section === 'home' && <HeroEditor />}
+      {section === 'promotions' && <PromotionsEditor />}
+      {section === 'catalog' && (
+        <div className="sites-stack">
+          <TaxonomyEditor />
+          <ProductsEditor />
+        </div>
       )}
-
-      {fieldErrors.length > 0 && (
-        <StatusBanner tone="error">
-          <ul style={{ margin: 0, paddingLeft: 18 }}>
-            {fieldErrors.map((item) => (
-              <li key={`${item.path}-${item.message}`}>
-                <code>{item.path}</code>: {item.message}
-              </li>
-            ))}
-          </ul>
-        </StatusBanner>
+      {section === 'releases' && (
+        <div className="sites-stack">
+          <ReleasePanel />
+          <CatalogReleasePanel />
+        </div>
       )}
-
-      {showForm && (
-        <form onSubmit={onSave}>
-          <Field
-            label="brand_name"
-            value={form.brand_name}
-            onChange={(value) => updateField('brand_name', value)}
-          />
-          <Field
-            label="phone.e164"
-            value={form.phone.e164}
-            onChange={(value) => updateField('phone.e164', value)}
-          />
-          <Field
-            label="phone.display"
-            value={form.phone.display}
-            onChange={(value) => updateField('phone.display', value)}
-          />
-          <Field
-            label="email"
-            value={form.email}
-            onChange={(value) => updateField('email', value)}
-          />
-          <Field
-            label="address.region"
-            value={form.address.region}
-            onChange={(value) => updateField('address.region', value)}
-          />
-          <Field
-            label="address.locality"
-            value={form.address.locality}
-            onChange={(value) => updateField('address.locality', value)}
-          />
-          <Field
-            label="address.street"
-            value={form.address.street}
-            onChange={(value) => updateField('address.street', value)}
-          />
-          <Field
-            label="address.office"
-            value={form.address.office}
-            onChange={(value) => updateField('address.office', value)}
-          />
-          <Field
-            label="footer.contact_copy"
-            value={form.footer.contact_copy}
-            onChange={(value) => updateField('footer.contact_copy', value)}
-            multiline
-          />
-          <button type="submit" style={buttonStyle} disabled={state === 'saving'}>
-            Сохранить новую revision
-          </button>
-        </form>
-      )}
-      <HeroEditor />
-      <PromotionsEditor />
-      <TaxonomyEditor />
-      <ProductsEditor />
-      <ReleasePanel />
-      <CatalogReleasePanel />
-    </PageShell>
+    </SitesShell>
   )
 }
-
-const buttonStyle = {
-  border: 'none',
-  borderRadius: 8,
-  padding: '10px 14px',
-  background: '#1f4b6e',
-  color: '#fff',
-  fontSize: 14,
-  cursor: 'pointer',
-} as const

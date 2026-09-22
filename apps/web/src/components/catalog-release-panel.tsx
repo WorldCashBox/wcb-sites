@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { StatusBanner } from '@/components/ui'
+import { ActionRow, Panel, StatusBanner } from '@/components/ui'
 import { ApiError, apiFetch } from '@/lib/api'
 import {
   ACTIVE_RELEASE_STATUSES,
@@ -140,47 +140,48 @@ export function CatalogReleasePanel() {
   }
 
   return (
-    <section style={{ marginTop: 40 }} aria-labelledby="catalog-release-heading">
-      <h2 id="catalog-release-heading" style={{ fontSize: 20 }}>
-        Catalog release (dark)
-      </h2>
-      <p style={{ fontSize: 13, color: '#5b6b7c' }}>
-        stream=catalog · worldcashbox-catalog@1 · не пишет products.json
-      </p>
-      {loadState === 'loading' ? <StatusBanner tone="info">Загрузка…</StatusBanner> : null}
+    <Panel
+      title="Catalog release (dark)"
+      lead="stream=catalog · worldcashbox-catalog@1 · не пишет products.json"
+      headingId="catalog-release-heading"
+      wide
+    >
+      {loadState === 'loading' ? (
+        <StatusBanner tone="info">Загрузка…</StatusBanner>
+      ) : null}
       {message ? <StatusBanner tone="info">{message}</StatusBanner> : null}
-      {actionError ? <StatusBanner tone="error">{actionError}</StatusBanner> : null}
+      {actionError ? (
+        <StatusBanner tone="error">{actionError}</StatusBanner>
+      ) : null}
       {deployment ? (
         <StatusBanner tone={syncTone(deployment.sync_state)}>
           {`Deployment: ${syncLabel(deployment.sync_state)}`}
         </StatusBanner>
       ) : null}
-      <button type="button" style={buttonStyle} disabled={!!busy} onClick={publish}>
-        Создать catalog release
-      </button>
-      <ul style={{ listStyle: 'none', padding: 0, marginTop: 16 }}>
+      <ActionRow>
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={!!busy}
+          onClick={publish}
+        >
+          Создать catalog release
+        </button>
+      </ActionRow>
+      <ul className="sites-list">
         {releases.map((release) => (
-          <li
-            key={release.id}
-            style={{
-              border: '1px solid #d7dee7',
-              borderRadius: 8,
-              padding: 12,
-              marginBottom: 8,
-            }}
-          >
+          <li key={release.id} className="sites-list__item">
             <div>
               #{release.number} · {statusLabel(release.status)} ·{' '}
               <code>{release.stream || 'catalog'}</code>
             </div>
-            <div style={{ fontSize: 12, color: '#5b6b7c' }}>
-              {release.manifest_checksum}
-            </div>
-            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-              {(release.status === 'failed' || release.status === 'unknown') && (
+            <div className="sites-meta">{release.manifest_checksum}</div>
+            <ActionRow>
+              {(release.status === 'failed' ||
+                release.status === 'unknown') && (
                 <button
                   type="button"
-                  style={buttonStyle}
+                  className="btn"
                   disabled={!!busy}
                   onClick={() => retry(release.id)}
                 >
@@ -190,27 +191,17 @@ export function CatalogReleasePanel() {
               {release.status === 'succeeded' && (
                 <button
                   type="button"
-                  style={buttonStyle}
+                  className="btn"
                   disabled={!!busy}
                   onClick={() => rollback(release.id)}
                 >
                   Rollback
                 </button>
               )}
-            </div>
+            </ActionRow>
           </li>
         ))}
       </ul>
-    </section>
+    </Panel>
   )
 }
-
-const buttonStyle = {
-  border: 'none',
-  borderRadius: 8,
-  padding: '10px 14px',
-  background: '#1f4b6e',
-  color: '#fff',
-  fontSize: 14,
-  cursor: 'pointer',
-} as const

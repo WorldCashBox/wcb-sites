@@ -124,24 +124,25 @@ export function MediaPicker({
     : ''
 
   return (
-    <fieldset style={{ border: '1px solid #c5d0da', borderRadius: 8, marginBottom: 14 }}>
+    <fieldset className="sites-fieldset">
       <legend>{label}</legend>
-      <label style={{ display: 'block', marginBottom: 10 }}>
+      <label className="field">
         Готовый вариант
         <select
           value={selected}
           onChange={(event) => {
             const [assetId, versionId, variant] = event.target.value.split(':')
-            onChange(event.target.value
-              ? {
-                  asset_id: assetId,
-                  version_id: versionId,
-                  variant,
-                  alt: value?.alt || '',
-                }
-              : null)
+            onChange(
+              event.target.value
+                ? {
+                    asset_id: assetId,
+                    version_id: versionId,
+                    variant,
+                    alt: value?.alt || '',
+                  }
+                : null,
+            )
           }}
-          style={{ display: 'block', width: '100%', marginTop: 4, padding: 8 }}
         >
           <option value="">Не выбрано</option>
           {assets.flatMap((asset) =>
@@ -151,21 +152,21 @@ export function MediaPicker({
                   key={optionValue(asset.id, version.id, variant.name)}
                   value={optionValue(asset.id, version.id, variant.name)}
                 >
-                  {asset.title} · {variant.name} · {variant.width}×{variant.height}
+                  {asset.title} · {variant.name} · {variant.width}×
+                  {variant.height}
                 </option>
               )),
             ),
           )}
         </select>
       </label>
-      <label style={{ display: 'block', marginBottom: 10 }}>
+      <label className="field">
         Загрузить новое изображение
         <input
           type="file"
           accept="image/jpeg,image/png,image/webp,image/gif"
           disabled={busy}
           onChange={(event) => void upload(event)}
-          style={{ display: 'block', marginTop: 4 }}
         />
       </label>
       <Field

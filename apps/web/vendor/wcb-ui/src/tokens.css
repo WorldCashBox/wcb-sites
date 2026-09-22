@@ -1,0 +1,86 @@
+:root {
+  /* Brand — digital.worldcashbox.ru */
+  --brand-50: #f7fee7;
+  --brand-100: #ecfccb;
+  --brand-200: #d9f99d;
+  --brand-300: #bef264;
+  --brand-400: #a3e635;
+  --brand-500: #84cc16;
+  --brand-600: #65a30d;
+  --brand-700: #4d7c0f;
+  --brand-800: #365314;
+  --brand-900: #1a2e05;
+
+  --page: #f4f6f2;
+  --surface: #ffffff;
+  --surface-muted: #eef1ea;
+  --sidebar-bg: #eef2e8;
+  --border: color-mix(in srgb, #1e293b 12%, transparent);
+  --border-strong: color-mix(in srgb, #1e293b 18%, transparent);
+  --ink: #1e293b;
+  --ink-secondary: #3f4c5a;
+  --muted: #5b6775;
+  --danger: #b91c1c;
+  --ok: #166534;
+
+  --header-bg: color-mix(in srgb, var(--page) 88%, transparent);
+  --nav-hover: color-mix(in srgb, var(--brand-100) 70%, white);
+  --input-bg: #ffffff;
+  --input-border: color-mix(in srgb, #1e293b 14%, transparent);
+  --logo-world: #65a30d;
+  --logo-cashbox: #365314;
+  --btn-primary-bg: #4d7c0f;
+  --btn-primary-bg-hover: #365314;
+  --btn-primary-fg: #f7fee7;
+  --selection-bg: #d9f99d;
+  --selection-fg: #1a2e05;
+  --edge: color-mix(in srgb, var(--surface) 88%, var(--ink));
+
+  --radius: 10px;
+  --radius-sm: 7px;
+  --font: "Onest", ui-sans-serif, system-ui, sans-serif;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-color: ease;
+  --sidebar-w: 15.5rem;
+  --sidebar-rail-w: 0.75rem;
+  --z-header: 40;
+  --z-sidebar: 50;
+  --z-backdrop: 45;
+
+  --scrollbar-size: 10px;
+  --scrollbar-track: #eef1ea;
+  --scrollbar-thumb: #c5d4a8;
+  --scrollbar-thumb-hover: #84cc16;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b100c;
+  --surface: #141a15;
+  --surface-muted: #1a221c;
+  --sidebar-bg: #101610;
+  --border: color-mix(in srgb, #ecfccb 10%, transparent);
+  --border-strong: color-mix(in srgb, #ecfccb 16%, transparent);
+  --ink: #e8efe0;
+  --ink-secondary: #b4c0aa;
+  --muted: #8a9780;
+  --danger: #f87171;
+  --ok: #86efac;
+  --header-bg: color-mix(in srgb, var(--page) 90%, transparent);
+  --nav-hover: color-mix(in srgb, var(--brand-800) 55%, black);
+  --input-bg: #0d130e;
+  --input-border: color-mix(in srgb, #ecfccb 14%, transparent);
+  --logo-world: #a3e635;
+  --logo-cashbox: #ecfccb;
+  --btn-primary-bg: #65a30d;
+  --btn-primary-bg-hover: #84cc16;
+  --btn-primary-fg: #0b100c;
+  --selection-bg: color-mix(in srgb, #a3e635 35%, transparent);
+  --selection-fg: #e8efe0;
+  --edge: color-mix(in srgb, var(--surface) 82%, white);
+
+  --scrollbar-track: #0b100c;
+  --scrollbar-thumb: #243024;
+  --scrollbar-thumb-hover: #65a30d;
+}

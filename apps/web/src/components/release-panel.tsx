@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { StatusBanner } from '@/components/ui'
+import { ActionRow, Panel, StatusBanner } from '@/components/ui'
 import { ApiError, apiFetch } from '@/lib/api'
 
 type HomeEntry = {
@@ -300,34 +300,29 @@ export function ReleasePanel() {
   }
 
   return (
-    <section style={{ marginTop: 40 }} aria-labelledby="release-panel-heading">
-      <h2 id="release-panel-heading" style={{ fontSize: 20, marginBottom: 8 }}>
-        Production release · page.home
-      </h2>
-      <p style={{ color: '#445466', marginTop: 0 }}>
-        Публикация создаёт immutable release и outbox-событие. Публичный сайт пока
-        не читает CMS-снимки (dark receiver). Черновик hero редактируется отдельно.
-      </p>
-
+    <Panel
+      title="Production release · page.home"
+      lead="Публикация создаёт immutable release и outbox-событие. Публичный сайт пока не читает CMS-снимки (dark receiver)."
+      headingId="release-panel-heading"
+      wide
+    >
       {loadState === 'loading' && (
         <StatusBanner tone="info">Загрузка релизов и deployment…</StatusBanner>
       )}
       {loadState === 'error' && (
         <StatusBanner tone="error">
           {message}
-          <div style={{ marginTop: 8 }}>
-            <button type="button" onClick={() => void refresh()}>
+          <ActionRow>
+            <button type="button" className="btn" onClick={() => void refresh()}>
               Повторить загрузку
             </button>
-          </div>
+          </ActionRow>
         </StatusBanner>
       )}
       {message && loadState === 'ready' && (
         <StatusBanner tone="info">{message}</StatusBanner>
       )}
-      {actionError && (
-        <StatusBanner tone="error">{actionError}</StatusBanner>
-      )}
+      {actionError && <StatusBanner tone="error">{actionError}</StatusBanner>}
 
       {deployment && loadState === 'ready' && (
         <StatusBanner tone={syncTone(deployment.sync_state)}>
@@ -339,8 +334,9 @@ export function ReleasePanel() {
             desired:{' '}
             {deployment.desired ? (
               <>
-                #{deployment.desired.number} · {statusLabel(deployment.desired.status)}{' '}
-                · <code>{deployment.desired.id}</code>
+                #{deployment.desired.number} ·{' '}
+                {statusLabel(deployment.desired.status)} ·{' '}
+                <code>{deployment.desired.id}</code>
                 <br />
                 checksum <code>{deployment.desired.manifest_checksum}</code>
               </>
@@ -358,7 +354,9 @@ export function ReleasePanel() {
                 <br />
                 at{' '}
                 <time dateTime={deployment.observed.observed_at}>
-                  {new Date(deployment.observed.observed_at).toLocaleString('ru-RU')}
+                  {new Date(deployment.observed.observed_at).toLocaleString(
+                    'ru-RU',
+                  )}
                 </time>
               </>
             ) : (
@@ -369,10 +367,10 @@ export function ReleasePanel() {
       )}
 
       {loadState === 'ready' && (
-        <div style={{ marginBottom: 16 }}>
+        <ActionRow>
           <button
             type="button"
-            style={buttonStyle}
+            className="btn btn-primary"
             disabled={!revision || busy !== null}
             onClick={() => void publish()}
           >
@@ -384,7 +382,7 @@ export function ReleasePanel() {
           </button>
           <button
             type="button"
-            style={{ ...buttonStyle, marginLeft: 8, background: '#2f6b4f' }}
+            className="btn"
             disabled={!bundleRevision || busy !== null}
             onClick={() => void publishBundle()}
           >
@@ -396,18 +394,18 @@ export function ReleasePanel() {
           </button>
           <button
             type="button"
-            style={{ ...buttonStyle, marginLeft: 8, background: '#445466' }}
+            className="btn"
             disabled={busy !== null}
             onClick={() => void refresh()}
           >
             Обновить
           </button>
           {needsPoll && (
-            <span style={{ marginLeft: 12, color: '#445466', fontSize: 13 }}>
+            <span className="sites-meta">
               Автообновление, пока есть queued/delivering…
             </span>
           )}
-        </div>
+        </ActionRow>
       )}
 
       {loadState === 'ready' && releases.length === 0 && (
@@ -415,19 +413,20 @@ export function ReleasePanel() {
       )}
 
       {loadState === 'ready' && releases.length > 0 && (
-        <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+        <ul className="sites-list">
           {releases.map((release) => (
-            <li key={release.id} style={rowStyle}>
+            <li key={release.id} className="sites-list__item">
               <div>
                 <strong>#{release.number}</strong>{' '}
-                <code style={{ fontSize: 12 }}>{statusLabel(release.status)}</code>
+                <code>{statusLabel(release.status)}</code>
                 {release.rollback_of_id && (
-                  <span style={{ marginLeft: 8, color: '#445466', fontSize: 13 }}>
+                  <span className="muted">
+                    {' '}
                     rollback_of <code>{release.rollback_of_id}</code>
                   </span>
                 )}
               </div>
-              <div style={{ fontSize: 13, color: '#445466', marginTop: 4 }}>
+              <div className="sites-meta" style={{ marginTop: 4 }}>
                 <code>{release.id}</code>
                 <br />
                 revision <code>{release.revision_id}</code>
@@ -443,11 +442,12 @@ export function ReleasePanel() {
                 {new Date(release.created_at).toLocaleString('ru-RU')} ·{' '}
                 {release.created_by}
               </div>
-              <div style={{ marginTop: 8 }}>
-                {(release.status === 'failed' || release.status === 'unknown') && (
+              <ActionRow>
+                {(release.status === 'failed' ||
+                  release.status === 'unknown') && (
                   <button
                     type="button"
-                    style={secondaryButtonStyle}
+                    className="btn"
                     disabled={busy !== null}
                     onClick={() => void retry(release)}
                   >
@@ -457,43 +457,18 @@ export function ReleasePanel() {
                 {release.status === 'succeeded' && (
                   <button
                     type="button"
-                    style={secondaryButtonStyle}
+                    className="btn"
                     disabled={busy !== null}
                     onClick={() => void rollback(release)}
                   >
                     {busy === 'rollback' ? 'Rollback…' : 'Rollback'}
                   </button>
                 )}
-              </div>
+              </ActionRow>
             </li>
           ))}
         </ul>
       )}
-    </section>
+    </Panel>
   )
 }
-
-const buttonStyle = {
-  border: 'none',
-  borderRadius: 8,
-  padding: '10px 14px',
-  background: '#1f4b6e',
-  color: '#fff',
-  fontSize: 14,
-  cursor: 'pointer',
-} as const
-
-const secondaryButtonStyle = {
-  ...buttonStyle,
-  background: '#5b6b7c',
-  padding: '8px 12px',
-  fontSize: 13,
-} as const
-
-const rowStyle = {
-  marginBottom: 12,
-  padding: 12,
-  border: '1px solid #c5d0da',
-  borderRadius: 8,
-  background: '#fff',
-} as const

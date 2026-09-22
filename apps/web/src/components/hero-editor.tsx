@@ -1,7 +1,7 @@
 'use client'
 
 import { FormEvent, useEffect, useState } from 'react'
-import { Field, StatusBanner } from '@/components/ui'
+import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
 import { ApiError, apiFetch } from '@/lib/api'
 import { MediaPicker, type MediaRef } from '@/components/media-picker'
 import {
@@ -152,11 +152,11 @@ export function HeroEditor() {
   }
 
   return (
-    <section style={{ marginTop: 40 }} aria-labelledby="hero-editor-heading">
-      <h2 id="hero-editor-heading" style={{ fontSize: 20, marginBottom: 8 }}>Главная · hero</h2>
-      <p style={{ color: '#445466', marginTop: 0 }}>
-        Текст сохраняется вместе с двумя неизменяемыми ссылками на готовые варианты медиа.
-      </p>
+    <Panel
+      title="Hero · page.home@2"
+      lead="Текст сохраняется вместе с двумя неизменяемыми ссылками на готовые варианты медиа."
+      headingId="hero-editor-heading"
+    >
       {state === 'loading' && <StatusBanner tone="info">Загрузка hero…</StatusBanner>}
       {state === 'saving' && <StatusBanner tone="info">Сохранение hero…</StatusBanner>}
       {state === 'saved' && <StatusBanner tone="success">{message}</StatusBanner>}
@@ -164,43 +164,125 @@ export function HeroEditor() {
       {state === 'conflict' && (
         <StatusBanner tone="warning">
           {message}
-          <div style={{ marginTop: 8 }}>
-            <button type="button" onClick={() => void fetchLatestForComparison()}>
+          <ActionRow>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void fetchLatestForComparison()}
+            >
               Получить текущую server revision
             </button>
             {serverRevision && (
-              <button type="button" onClick={replaceDraftWithServer} style={{ marginLeft: 8 }}>
+              <button
+                type="button"
+                className="btn"
+                onClick={replaceDraftWithServer}
+              >
                 Заменить форму server revision
               </button>
             )}
-          </div>
+          </ActionRow>
         </StatusBanner>
       )}
       {serverRevision && form && (
-        <details style={{ marginBottom: 16 }} open>
-          <summary>Новая server revision #{serverRevision.number} — сравнение (read-only)</summary>
-          <p style={{ color: '#445466' }}>Для каждого различающегося поля выберите значение. Поля без выбора останутся серверными.</p>
+        <details open>
+          <summary>
+            Новая server revision #{serverRevision.number} — сравнение (read-only)
+          </summary>
+          <p className="muted">
+            Для каждого различающегося поля выберите значение. Поля без выбора
+            останутся серверными.
+          </p>
           {changedHeroFields(form, serverRevision.payload).map((path) => (
-            <div key={path} style={compareRowStyle}>
+            <div key={path} className="sites-compare">
               <strong>{path}</strong>
-              <div><label><input type="radio" name={`merge-${path}`} checked={mergeChoices[path] === 'server' || !mergeChoices[path]} onChange={() => setMergeChoices((current) => ({ ...current, [path]: 'server' }))} /> server: {heroFieldValue(serverRevision.payload, path)}</label></div>
-              <div><label><input type="radio" name={`merge-${path}`} checked={mergeChoices[path] === 'local'} onChange={() => setMergeChoices((current) => ({ ...current, [path]: 'local' }))} /> local: {heroFieldValue(form, path)}</label></div>
+              <div>
+                <label>
+                  <input
+                    type="radio"
+                    name={`merge-${path}`}
+                    checked={
+                      mergeChoices[path] === 'server' || !mergeChoices[path]
+                    }
+                    onChange={() =>
+                      setMergeChoices((current) => ({
+                        ...current,
+                        [path]: 'server',
+                      }))
+                    }
+                  />{' '}
+                  server: {heroFieldValue(serverRevision.payload, path)}
+                </label>
+              </div>
+              <div>
+                <label>
+                  <input
+                    type="radio"
+                    name={`merge-${path}`}
+                    checked={mergeChoices[path] === 'local'}
+                    onChange={() =>
+                      setMergeChoices((current) => ({
+                        ...current,
+                        [path]: 'local',
+                      }))
+                    }
+                  />{' '}
+                  local: {heroFieldValue(form, path)}
+                </label>
+              </div>
             </div>
           ))}
-          <button type="button" onClick={resolveConflict}>Применить выбор к новой базе</button>
+          <button type="button" className="btn btn-primary" onClick={resolveConflict}>
+            Применить выбор к новой базе
+          </button>
         </details>
       )}
       {form && (
         <form onSubmit={save}>
-          <Field label="hero.eyebrow" value={form.hero.eyebrow} onChange={(v) => setText('eyebrow', v)} />
-          <Field label="hero.title_line_1" value={form.hero.title_line_1} onChange={(v) => setText('title_line_1', v)} />
-          <Field label="hero.title_line_2" value={form.hero.title_line_2} onChange={(v) => setText('title_line_2', v)} />
-          <Field label="hero.lead" value={form.hero.lead} onChange={(v) => setText('lead', v)} multiline />
-          <Field label="hero.supporting_line" value={form.hero.supporting_line} onChange={(v) => setText('supporting_line', v)} multiline />
-          <Field label="hero.primary_cta_label" value={form.hero.primary_cta_label} onChange={(v) => setText('primary_cta_label', v)} />
-          <Field label="hero.secondary_cta_label" value={form.hero.secondary_cta_label} onChange={(v) => setText('secondary_cta_label', v)} />
+          <Field
+            label="hero.eyebrow"
+            value={form.hero.eyebrow}
+            onChange={(v) => setText('eyebrow', v)}
+          />
+          <Field
+            label="hero.title_line_1"
+            value={form.hero.title_line_1}
+            onChange={(v) => setText('title_line_1', v)}
+          />
+          <Field
+            label="hero.title_line_2"
+            value={form.hero.title_line_2}
+            onChange={(v) => setText('title_line_2', v)}
+          />
+          <Field
+            label="hero.lead"
+            value={form.hero.lead}
+            onChange={(v) => setText('lead', v)}
+            multiline
+          />
+          <Field
+            label="hero.supporting_line"
+            value={form.hero.supporting_line}
+            onChange={(v) => setText('supporting_line', v)}
+            multiline
+          />
+          <Field
+            label="hero.primary_cta_label"
+            value={form.hero.primary_cta_label}
+            onChange={(v) => setText('primary_cta_label', v)}
+          />
+          <Field
+            label="hero.secondary_cta_label"
+            value={form.hero.secondary_cta_label}
+            onChange={(v) => setText('secondary_cta_label', v)}
+          />
           {form.hero.benefits.map((benefit) => (
-            <Field key={benefit.key} label={`hero.benefits.${benefit.key}.text (ключ и позиция закреплены)`} value={benefit.text} onChange={(v) => setText(`benefits.${benefit.key}`, v)} />
+            <Field
+              key={benefit.key}
+              label={`hero.benefits.${benefit.key}.text (ключ и позиция закреплены)`}
+              value={benefit.text}
+              onChange={(v) => setText(`benefits.${benefit.key}`, v)}
+            />
           ))}
           <MediaPicker
             label="hero.media.left"
@@ -212,27 +294,23 @@ export function HeroEditor() {
             value={form.hero.media?.right || null}
             onChange={(value) => setMedia('right', value)}
           />
-          <button type="submit" style={buttonStyle} disabled={state === 'saving' || state === 'conflict'}>
-            {state === 'conflict' ? 'Сначала разрешите конфликт' : 'Сохранить новую revision hero'}
-          </button>
+          <ActionRow>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={state === 'saving' || state === 'conflict'}
+            >
+              {state === 'conflict'
+                ? 'Сначала разрешите конфликт'
+                : 'Сохранить новую revision hero'}
+            </button>
+          </ActionRow>
         </form>
       )}
-      <p style={{ color: '#445466' }}>
-        Предпросмотр и production release остаются на page.home@1 до отдельного cutover.
+      <p className="sites-meta">
+        Предпросмотр и production release остаются на page.home@1 до отдельного
+        cutover.
       </p>
-    </section>
+    </Panel>
   )
 }
-
-const buttonStyle = {
-  border: 'none', borderRadius: 8, padding: '10px 14px', background: '#1f4b6e',
-  color: '#fff', fontSize: 14, cursor: 'pointer',
-} as const
-
-const compareRowStyle = {
-  marginBottom: 12,
-  padding: 10,
-  border: '1px solid #c5d0da',
-  borderRadius: 8,
-  background: '#fff',
-} as const

@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useState } from 'react'
 import { ApiError, apiFetch } from '@/lib/api'
-import { Field, StatusBanner } from '@/components/ui'
+import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
 import { MediaPicker, type MediaRef } from '@/components/media-picker'
 
 type PromotionPayload = {
@@ -159,47 +159,100 @@ export function PromotionsEditor() {
   }
 
   return (
-    <section style={{ marginTop: 40 }} aria-labelledby="promotions-heading">
-      <h2 id="promotions-heading" style={{ fontSize: 20 }}>Акции</h2>
-      <button type="button" onClick={createDraft}>Новая акция</button>
-      <ul>
-        {entries.map((item) => (
-          <li key={item.id}>
-            <button type="button" onClick={() => select(item)}>
-              #{item.current_revision?.payload.id} · {item.current_revision?.payload.title}
+    <Panel title="Акции" headingId="promotions-heading">
+      <ActionRow>
+        <button type="button" className="btn" onClick={createDraft}>
+          Новая акция
+        </button>
+      </ActionRow>
+      {entries.length > 0 && (
+        <div className="sites-picker">
+          {entries.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`sites-picker__item${entry?.id === item.id ? ' is-active' : ''}`}
+              onClick={() => select(item)}
+            >
+              #{item.current_revision?.payload.id} ·{' '}
+              {item.current_revision?.payload.title}
             </button>
-          </li>
-        ))}
-      </ul>
+          ))}
+        </div>
+      )}
       {message && <StatusBanner tone={tone}>{message}</StatusBanner>}
       <form onSubmit={save}>
-        <Field label="id (legacy, stable)" value={String(form.id)}
-          onChange={(value) => !entry && setField('id', value)} />
-        <Field label="title" value={form.title} onChange={(value) => setField('title', value)} />
-        <Field label="description" value={form.description}
-          onChange={(value) => setField('description', value)} multiline />
-        <Field label="date (ISO 8601)" value={form.date} onChange={(value) => setField('date', value)} />
-        <Field label="validUntil (ISO 8601)" value={form.validUntil}
-          onChange={(value) => setField('validUntil', value)} />
-        <Field label="badge" value={form.badge} onChange={(value) => setField('badge', value)} />
-        <Field label="image (legacy path, preserved)" value={form.image}
-          onChange={(value) => setField('image', value)} />
-        <Field label="productName" value={form.productName}
-          onChange={(value) => setField('productName', value)} />
-        <Field label="order" value={String(form.order)}
-          onChange={(value) => setField('order', value)} />
-        <MediaPicker label="media" value={form.media}
-          onChange={(media) => setForm((current) => ({ ...current, media }))} />
-        <button type="submit" disabled={busy || !form.media}>
-          {busy ? 'Сохранение…' : 'Сохранить revision акции'}
-        </button>
-        {entry && (
-          <button type="button" disabled={busy} onClick={() => void archive()}
-            style={{ marginLeft: 8 }}>
-            Архивировать
+        <Field
+          label="id (legacy, stable)"
+          value={String(form.id)}
+          onChange={(value) => !entry && setField('id', value)}
+        />
+        <Field
+          label="title"
+          value={form.title}
+          onChange={(value) => setField('title', value)}
+        />
+        <Field
+          label="description"
+          value={form.description}
+          onChange={(value) => setField('description', value)}
+          multiline
+        />
+        <Field
+          label="date (ISO 8601)"
+          value={form.date}
+          onChange={(value) => setField('date', value)}
+        />
+        <Field
+          label="validUntil (ISO 8601)"
+          value={form.validUntil}
+          onChange={(value) => setField('validUntil', value)}
+        />
+        <Field
+          label="badge"
+          value={form.badge}
+          onChange={(value) => setField('badge', value)}
+        />
+        <Field
+          label="image (legacy path, preserved)"
+          value={form.image}
+          onChange={(value) => setField('image', value)}
+        />
+        <Field
+          label="productName"
+          value={form.productName}
+          onChange={(value) => setField('productName', value)}
+        />
+        <Field
+          label="order"
+          value={String(form.order)}
+          onChange={(value) => setField('order', value)}
+        />
+        <MediaPicker
+          label="media"
+          value={form.media}
+          onChange={(media) => setForm((current) => ({ ...current, media }))}
+        />
+        <ActionRow>
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={busy || !form.media}
+          >
+            {busy ? 'Сохранение…' : 'Сохранить revision акции'}
           </button>
-        )}
+          {entry && (
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={busy}
+              onClick={() => void archive()}
+            >
+              Архивировать
+            </button>
+          )}
+        </ActionRow>
       </form>
-    </section>
+    </Panel>
   )
 }

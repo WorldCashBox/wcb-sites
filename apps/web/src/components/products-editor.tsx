@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { ApiError, apiFetch } from '@/lib/api'
-import { Field, StatusBanner } from '@/components/ui'
+import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
 import { MediaPicker, type MediaRef } from '@/components/media-picker'
 
 type ProductPayload = {
@@ -163,48 +163,41 @@ export function ProductsEditor() {
   }
 
   return (
-    <section style={{ marginTop: 40 }} aria-labelledby="products-heading">
-      <h2 id="products-heading" style={{ fontSize: 20 }}>
-        Каталог — товары
-      </h2>
+    <Panel
+      title="Товары"
+      lead={`Всего: ${entries.length}. Публичный cutover — Slice 08.`}
+      headingId="products-heading"
+      wide
+    >
       {message ? <StatusBanner tone={tone}>{message}</StatusBanner> : null}
-      <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+      <div className="sites-toolbar">
         <input
+          className="input"
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
           placeholder="Фильтр по id/названию"
-          style={{ flex: 1, minWidth: 180, padding: 8 }}
         />
-        <button type="button" style={buttonStyle} onClick={createDraft}>
+        <button type="button" className="btn" onClick={createDraft}>
           Новый товар
         </button>
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '280px 1fr', gap: 16, marginTop: 12 }}>
-        <div style={{ maxHeight: 420, overflow: 'auto', border: '1px solid #d7dee7' }}>
+      <div className="sites-split">
+        <div className="sites-picker">
           {filtered.map((item) => (
             <button
               key={item.id}
               type="button"
+              className={`sites-picker__item${entry?.id === item.id ? ' is-active' : ''}`}
               onClick={() => select(item)}
-              style={{
-                display: 'block',
-                width: '100%',
-                textAlign: 'left',
-                padding: 8,
-                border: 'none',
-                borderBottom: '1px solid #eef2f6',
-                background: entry?.id === item.id ? '#e8f1f8' : '#fff',
-                cursor: 'pointer',
-              }}
             >
               <strong>{item.current_revision?.payload.id}</strong>
-              <div style={{ fontSize: 12, color: '#5b6b7c' }}>
+              <div className="sites-picker__meta">
                 {item.current_revision?.payload.name}
               </div>
             </button>
           ))}
         </div>
-        <form onSubmit={save} style={{ display: 'grid', gap: 10 }}>
+        <form onSubmit={save}>
           <Field
             label="id"
             value={form.id}
@@ -213,12 +206,16 @@ export function ProductsEditor() {
           <Field
             label="name"
             value={form.name}
-            onChange={(value) => setForm((current) => ({ ...current, name: value }))}
+            onChange={(value) =>
+              setForm((current) => ({ ...current, name: value }))
+            }
           />
           <Field
             label="category"
             value={form.category}
-            onChange={(value) => setForm((current) => ({ ...current, category: value }))}
+            onChange={(value) =>
+              setForm((current) => ({ ...current, category: value }))
+            }
           />
           <Field
             label="subcategory"
@@ -252,49 +249,33 @@ export function ProductsEditor() {
             }
             multiline
           />
-          <div>
-            <div style={{ fontSize: 13, marginBottom: 6 }}>gallery[0]</div>
-            <MediaPicker
-              label="gallery"
-              value={form.gallery?.[0] || null}
-              onChange={(media) =>
-                setForm((current) => ({
-                  ...current,
-                  gallery: media ? [media] : [],
-                }))
-              }
-            />
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="submit" style={buttonStyle} disabled={busy}>
+          <MediaPicker
+            label="gallery[0]"
+            value={form.gallery?.[0] || null}
+            onChange={(media) =>
+              setForm((current) => ({
+                ...current,
+                gallery: media ? [media] : [],
+              }))
+            }
+          />
+          <ActionRow>
+            <button type="submit" className="btn btn-primary" disabled={busy}>
               Сохранить revision
             </button>
             {entry ? (
-              <button type="button" style={dangerStyle} disabled={busy} onClick={archive}>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busy}
+                onClick={archive}
+              >
                 Архив
               </button>
             ) : null}
-          </div>
+          </ActionRow>
         </form>
       </div>
-      <p style={{ fontSize: 12, color: '#5b6b7c' }}>
-        Всего товаров: {entries.length}. Публичный cutover — Slice 08.
-      </p>
-    </section>
+    </Panel>
   )
 }
-
-const buttonStyle = {
-  border: 'none',
-  borderRadius: 8,
-  padding: '10px 14px',
-  background: '#1f4b6e',
-  color: '#fff',
-  fontSize: 14,
-  cursor: 'pointer',
-} as const
-
-const dangerStyle = {
-  ...buttonStyle,
-  background: '#8a2f2f',
-} as const

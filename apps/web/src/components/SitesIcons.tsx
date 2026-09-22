@@ -1,0 +1,105 @@
+type IconProps = { size?: number; className?: string }
+
+function stroke(props: IconProps) {
+  return {
+    width: props.size ?? 17,
+    height: props.size ?? 17,
+    viewBox: '0 0 24 24',
+    fill: 'none' as const,
+    className: props.className,
+    'aria-hidden': true as const,
+  }
+}
+
+export function IconSettings(props: IconProps = {}) {
+  return (
+    <svg {...stroke(props)}>
+      <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.75" />
+      <path
+        d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.3.45.63.6 1 .13.33.2.7.2 1.07s-.07.74-.2 1.07c-.15.37-.36.7-.6 1Z"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+export function IconHome(props: IconProps = {}) {
+  return (
+    <svg {...stroke(props)}>
+      <path
+        d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1v-9.5Z"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+export function IconPromo(props: IconProps = {}) {
+  return (
+    <svg {...stroke(props)}>
+      <path
+        d="M4 8.5A2.5 2.5 0 0 1 6.5 6H14l6 6-7.5 7.5L6 13.5V8.5Z"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+      <circle cx="9" cy="10" r="1.25" fill="currentColor" />
+    </svg>
+  )
+}
+
+export function IconCatalog(props: IconProps = {}) {
+  return (
+    <svg {...stroke(props)}>
+      <path
+        d="M4.5 7.5h15M4.5 12h15M4.5 16.5h10"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
+export function IconRelease(props: IconProps = {}) {
+  return (
+    <svg {...stroke(props)}>
+      <path
+        d="M12 3v12M8 11l4 4 4-4"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M5 19h14"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
+export function IconOffice(props: IconProps = {}) {
+  return (
+    <svg {...stroke(props)}>
+      <path
+        d="M4 20V6.5A1.5 1.5 0 0 1 5.5 5h7A1.5 1.5 0 0 1 14 6.5V20M14 9h4.5A1.5 1.5 0 0 1 20 10.5V20"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M7 9h3M7 12.5h3M7 16h3M16.5 13h1M16.5 16h1"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}

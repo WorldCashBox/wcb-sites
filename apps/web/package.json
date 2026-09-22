@@ -11,6 +11,7 @@
     "test:hero-merge": "node --experimental-strip-types scripts/test-hero-merge.ts"
   },
   "dependencies": {
+    "@wcb/ui": "file:./vendor/wcb-ui",
     "next": "15.5.24",
     "react": "19.1.2",
     "react-dom": "19.1.2"

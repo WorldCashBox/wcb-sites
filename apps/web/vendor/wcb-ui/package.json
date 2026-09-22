@@ -1,0 +1,18 @@
+{
+  "name": "@wcb/ui",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Shared CSS tokens and controls for WorldCashBox platform modules (Office-first).",
+  "exports": {
+    ".": "./src/index.css",
+    "./index.css": "./src/index.css",
+    "./tokens.css": "./src/tokens.css",
+    "./base.css": "./src/base.css",
+    "./controls.css": "./src/controls.css"
+  },
+  "files": [
+    "src",
+    "DESIGN.md",
+    "README.md"
+  ]
+}

@@ -1,0 +1,243 @@
+/* Type */
+.page-title {
+  margin: 0 0 0.35rem;
+  font-size: clamp(1.45rem, 1.1vw + 1.15rem, 1.75rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+.page-lead {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+  max-width: 40rem;
+  text-wrap: pretty;
+}
+
+.section-title {
+  margin: 0 0 0.65rem;
+  font-size: 0.95rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.empty-hint {
+  color: var(--muted);
+  font-size: 0.92rem;
+  margin: 0 0 0.75rem;
+}
+
+.error {
+  color: var(--danger);
+  font-size: 0.9rem;
+  margin: 0.5rem 0;
+}
+
+/* Buttons: tonal fill, no glow, no hover translate */
+.btn {
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: var(--radius-sm);
+  padding: 0.5rem 0.9rem;
+  cursor: pointer;
+  font-weight: 500;
+  min-height: 2.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  transition: background-color 140ms var(--ease-color), border-color 140ms var(--ease-color),
+    color 140ms var(--ease-color);
+}
+
+.btn:hover {
+  background: var(--nav-hover);
+}
+
+.btn:active {
+  background: color-mix(in srgb, var(--nav-hover) 75%, var(--brand-100));
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--btn-primary-bg);
+  border-color: transparent;
+  color: var(--btn-primary-fg);
+}
+
+.btn-primary:hover {
+  background: var(--btn-primary-bg-hover);
+  border-color: transparent;
+  color: var(--btn-primary-fg);
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ink-secondary);
+}
+
+.btn-ghost:hover {
+  background: var(--nav-hover);
+  color: var(--ink);
+}
+
+.btn-danger {
+  color: var(--danger);
+  border-color: transparent;
+  background: transparent;
+}
+
+.btn-danger:hover {
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  border-color: transparent;
+  color: var(--danger);
+}
+
+.btn-danger-solid {
+  color: #fff;
+  background: var(--danger);
+  border-color: transparent;
+}
+
+.btn-danger-solid:hover {
+  filter: brightness(0.92);
+  color: #fff;
+}
+
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-color), border-color 140ms var(--ease-color),
+    color 140ms var(--ease-color);
+}
+
+.theme-toggle:hover {
+  background: var(--nav-hover);
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+.theme-toggle__icon {
+  display: flex;
+  line-height: 0;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-bottom: 0.85rem;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.field input,
+.field textarea,
+.field select,
+.input {
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  padding: 0.6rem 0.75rem;
+  font-weight: 400;
+  min-height: 2.6rem;
+  transition: border-color 140ms var(--ease-color), box-shadow 140ms var(--ease-out);
+}
+
+.field select,
+select.input,
+select:not([multiple]):not([size]) {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  cursor: pointer;
+  padding-right: 2.2rem;
+  background-color: var(--input-bg);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%231e293b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.65rem center;
+  background-size: 0.95rem;
+}
+
+html[data-theme="dark"] .field select,
+html[data-theme="dark"] select.input,
+html[data-theme="dark"] select:not([multiple]):not([size]) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%23e8efe0' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+.field select:hover,
+select.input:hover,
+select:not([multiple]):not([size]):hover {
+  border-color: color-mix(in srgb, var(--ink) 22%, var(--input-border));
+}
+
+.field select option,
+select.input option,
+select:not([multiple]):not([size]) option {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.field input:focus,
+.field textarea:focus,
+.field select:focus,
+.input:focus {
+  outline: none;
+  border-color: var(--brand-600);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-400) 28%, transparent);
+}
+
+.field input:disabled,
+.field textarea:disabled,
+.field select:disabled,
+.input:disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+  background: var(--surface-muted);
+}
+
+.field select:disabled,
+select.input:disabled,
+select:not([multiple]):not([size]):disabled {
+  background-image: none;
+  padding-right: 0.75rem;
+}
+
+.badge {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.badge--ours {
+  color: var(--brand-700);
+}
+
+html[data-theme="dark"] .badge--ours {
+  color: var(--brand-300);
+}
