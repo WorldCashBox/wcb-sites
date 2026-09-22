@@ -207,3 +207,68 @@ def test_import_dry_run_idempotency_and_inventory_drift(tmp_path, db_session, se
             hero_left="public/images/shared.png", hero_right="/images/shared.png",
             actor_sub="import-test", dry_run=True, expected_inventory=expected,
         )
+
+
+def test_import_placeholder_missing_media_keeps_hero_required(tmp_path, db_session, seeded_db):
+    root = tmp_path / "legacy"
+    (root / "data").mkdir(parents=True)
+    (root / "public" / "images").mkdir(parents=True)
+    image = _png()
+    (root / "public" / "images" / "shared.png").write_bytes(image)
+    promotions = [
+        {
+            "id": 1, "title": "Keep", "description": "Has image",
+            "date": "2026-01-01T00:00:00Z", "validUntil": "2026-12-31T00:00:00Z",
+            "badge": "SALE", "image": "/images/shared.png", "productName": "",
+        },
+        {
+            "id": 2, "title": "Stub", "description": "Lost banner",
+            "date": "2026-01-01T00:00:00Z", "validUntil": "2026-12-31T00:00:00Z",
+            "badge": "SALE", "image": "/images/missing.png", "productName": "",
+        },
+    ]
+    (root / "data" / "promotions.json").write_text(json.dumps(promotions), encoding="utf-8")
+    importer = LegacySiteImporter(db_session, ImportStorage())
+
+    with pytest.raises(LegacyImportError, match="missing"):
+        importer.run(
+            org_id="wcb", site_key="worldcashbox", source_root=root,
+            hero_left="public/images/shared.png", hero_right="/images/shared.png",
+            actor_sub="import-test", dry_run=True,
+        )
+
+    dry = importer.run(
+        org_id="wcb", site_key="worldcashbox", source_root=root,
+        hero_left="public/images/shared.png", hero_right="/images/shared.png",
+        actor_sub="import-test", dry_run=True, placeholder_missing_media=True,
+    )
+    assert dry["placeholder_missing_media"] is True
+    assert dry["placeholder_promotions"] == [{
+        "id": 2, "title": "Stub", "image": "/images/missing.png",
+        "relative_path": "public/images/missing.png",
+        "reason": "missing_source_image_placeholder",
+        "placeholder": "wcb-import/placeholders/missing-banner.png",
+    }]
+    # home entry already seeded without a revision; two promotions are new
+    assert dry["entries"]["created"] == 2
+    assert dry["entries"]["unchanged"] == 1
+    assert dry["revisions"]["created"] == 3
+    assert any(
+        row["path"] == "wcb-import/placeholders/missing-banner.png"
+        for row in dry["inventory"]
+    )
+
+    real = importer.run(
+        org_id="wcb", site_key="worldcashbox", source_root=root,
+        hero_left="public/images/shared.png", hero_right="/images/shared.png",
+        actor_sub="import-test", placeholder_missing_media=True,
+    )
+    assert real["entries"]["created"] == 2
+    assert real["media"]["created"] == 2  # shared.png + placeholder
+
+    with pytest.raises(LegacyImportError, match="missing"):
+        importer.run(
+            org_id="wcb", site_key="worldcashbox", source_root=root,
+            hero_left="public/images/absent-left.png", hero_right="/images/shared.png",
+            actor_sub="import-test", dry_run=True, placeholder_missing_media=True,
+        )

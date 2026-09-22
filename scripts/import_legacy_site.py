@@ -39,6 +39,20 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--expected-inventory", type=Path)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--placeholder-missing-media",
+        action="store_true",
+        help=(
+            "Import promotions whose banner files are missing using a shared "
+            "1x1 placeholder media asset. Legacy image paths are preserved. "
+            "Hero images still fail closed."
+        ),
+    )
+    parser.add_argument(
+        "--omit-missing-promotions",
+        action="store_true",
+        help="Deprecated alias for --placeholder-missing-media.",
+    )
     return parser
 
 
@@ -72,6 +86,9 @@ def main() -> int:
                     actor_sub=args.actor_sub,
                     dry_run=args.dry_run,
                     expected_inventory=expected,
+                    placeholder_missing_media=(
+                        args.placeholder_missing_media or args.omit_missing_promotions
+                    ),
                 )
             except Exception:
                 db.rollback()

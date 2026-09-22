@@ -23,12 +23,23 @@ class LegacyImportError(RuntimeError):
     pass
 
 
+# Deterministic 1x1 PNG used when a promotion banner file is missing and the
+# operator opts into placeholder media. Shared across all such promotions.
+PLACEHOLDER_RELATIVE = "wcb-import/placeholders/missing-banner.png"
+PLACEHOLDER_PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de"
+    "0000000c49444154789c633871e2040004b40259162e81400000000049454e44ae426082"
+)
+PLACEHOLDER_SHA256 = hashlib.sha256(PLACEHOLDER_PNG).hexdigest()
+
+
 @dataclass(frozen=True)
 class SourceFile:
     relative_path: str
-    absolute_path: Path
+    absolute_path: Path | None
     body: bytes
     sha256: str
+    synthetic: bool = False
 
 
 class LegacySiteImporter:
@@ -42,7 +53,11 @@ class LegacySiteImporter:
         self, *, org_id: str, site_key: str, source_root: Path,
         hero_left: str, hero_right: str, actor_sub: str,
         dry_run: bool = False, expected_inventory: dict[str, str] | None = None,
+        placeholder_missing_media: bool = False,
+        # Deprecated alias kept for one release of operator scripts.
+        omit_missing_promotions: bool = False,
     ) -> dict[str, Any]:
+        use_placeholder = placeholder_missing_media or omit_missing_promotions
         root = source_root.resolve(strict=True)
         promotions_source = self._read_source(root, "data/promotions.json")
         try:
@@ -53,16 +68,53 @@ class LegacySiteImporter:
         if not isinstance(promotions, list):
             raise LegacyImportError("data/promotions.json must contain an array")
 
+        # Hero images remain hard-required. Missing promotion banners may use a
+        # shared placeholder media asset only when explicitly enabled.
+        for path in (hero_left, hero_right):
+            self._read_source(root, path)
+        placeholder_promotions: list[dict[str, Any]] = []
+        selected: list[dict[str, Any]] = []
+        # Maps normalised legacy image path -> SourceFile.relative_path used for media.
+        media_key_by_image: dict[str, str] = {}
         image_paths = [hero_left, hero_right]
+        needs_placeholder = False
         for item in promotions:
             if not isinstance(item, dict) or not isinstance(item.get("image"), str):
                 raise LegacyImportError("Every promotion must be an object with an image path")
-            image_paths.append(item["image"])
+            relative = self._normalise_relative(item["image"])
+            absolute = root / relative
+            if absolute.is_file():
+                selected.append(item)
+                image_paths.append(item["image"])
+                media_key_by_image[relative] = relative
+                continue
+            if not use_placeholder:
+                raise LegacyImportError(f"Required source file is missing: {relative}")
+            needs_placeholder = True
+            selected.append(item)
+            media_key_by_image[relative] = PLACEHOLDER_RELATIVE
+            placeholder_promotions.append({
+                "id": item.get("id"),
+                "title": item.get("title"),
+                "image": item["image"],
+                "relative_path": relative,
+                "reason": "missing_source_image_placeholder",
+                "placeholder": PLACEHOLDER_RELATIVE,
+            })
+
         sources = [promotions_source]
         by_path: dict[str, SourceFile] = {}
         for path in image_paths:
             source = self._read_source(root, path)
             by_path[source.relative_path] = source
+        if needs_placeholder:
+            by_path[PLACEHOLDER_RELATIVE] = SourceFile(
+                relative_path=PLACEHOLDER_RELATIVE,
+                absolute_path=None,
+                body=PLACEHOLDER_PNG,
+                sha256=PLACEHOLDER_SHA256,
+                synthetic=True,
+            )
         sources.extend(by_path[path] for path in sorted(by_path))
         inventory = {source.relative_path: source.sha256 for source in sources}
         if expected_inventory is not None and inventory != expected_inventory:
@@ -90,6 +142,8 @@ class LegacySiteImporter:
             "org_id": org_id,
             "site_key": site_key,
             "source_root": str(root),
+            "placeholder_missing_media": use_placeholder,
+            "placeholder_promotions": placeholder_promotions,
             "inventory": [
                 {"path": source.relative_path, "sha256": source.sha256, "byte_size": len(source.body)}
                 for source in sources
@@ -99,7 +153,7 @@ class LegacySiteImporter:
             "revisions": {"created": 0, "unchanged": 0},
         }
         self._validate_source_payloads(
-            home_type, promotion_type, promotions, hero_left, hero_right, by_path
+            home_type, promotion_type, selected, hero_left, hero_right, by_path
         )
         if dry_run:
             refs = {
@@ -112,11 +166,13 @@ class LegacySiteImporter:
                 "right": {**refs[self._normalise_relative(hero_right)], "alt": "POS-система"},
             }
             self._plan_entry(site, home_type, "route:/", home_payload, report)
-            for index, source_payload in enumerate(promotions):
+            for index, source_payload in enumerate(selected):
                 payload = dict(source_payload)
                 payload["order"] = payload.get("order", index)
+                image_key = self._normalise_relative(payload["image"])
+                media_key = media_key_by_image[image_key]
                 payload["media"] = {
-                    **refs[self._normalise_relative(payload["image"])],
+                    **refs[media_key],
                     "alt": str(payload.get("title") or f"Promotion {payload.get('id')}"),
                 }
                 self._plan_entry(
@@ -140,15 +196,17 @@ class LegacySiteImporter:
             site, home_type, "route:/", home_payload, actor_sub, report
         )
         seen_ids: set[int] = set()
-        for index, source_payload in enumerate(promotions):
+        for index, source_payload in enumerate(selected):
             legacy_id = source_payload.get("id")
             if not isinstance(legacy_id, int) or legacy_id < 1 or legacy_id in seen_ids:
                 raise LegacyImportError("Promotion ids must be unique positive integers")
             seen_ids.add(legacy_id)
             payload = dict(source_payload)
             payload["order"] = payload.get("order", index)
+            image_key = self._normalise_relative(payload["image"])
+            media_key = media_key_by_image[image_key]
             payload["media"] = {
-                **refs[self._normalise_relative(payload["image"])],
+                **refs[media_key],
                 "alt": str(payload.get("title") or f"Promotion {legacy_id}"),
             }
             self._upsert_entry_revision(
@@ -374,6 +432,8 @@ class LegacySiteImporter:
     @staticmethod
     def _verify_inventory(sources: list[SourceFile]) -> None:
         for source in sources:
+            if source.synthetic or source.absolute_path is None:
+                continue
             current = hashlib.sha256(source.absolute_path.read_bytes()).hexdigest()
             if current != source.sha256:
                 raise LegacyImportError(f"Source file drifted during import: {source.relative_path}")

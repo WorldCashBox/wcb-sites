@@ -38,8 +38,12 @@ Before the first import, create a dated PostgreSQL backup plus a source hash
 inventory and verify both. A backup stored only on this VPS does not survive
 loss of the host disk; copy the rollback artifact to independent storage.
 Run `scripts/import_legacy_site.py --dry-run` first and keep its report outside
-the public site checkout. A missing referenced source image is a hard blocker,
-not permission to silently omit the promotion.
+the public site checkout. Missing hero images remain a hard blocker. Missing
+promotion banner files also fail closed by default. Pass
+`--placeholder-missing-media` when lost banners are an accepted editorial gap:
+those promotions are imported with a shared 1x1 placeholder media asset (legacy
+`image` paths stay intact) and listed under `placeholder_promotions` in the
+report. Replace the placeholder later in the CMS.
 
 Non-mutating probe:
 

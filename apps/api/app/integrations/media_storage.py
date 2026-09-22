@@ -56,7 +56,12 @@ class S3MediaStorage:
             region_name=settings.media_s3_region or None,
             aws_access_key_id=settings.media_s3_access_key_id,
             aws_secret_access_key=settings.media_s3_secret_access_key,
-            config=Config(signature_version="s3v4"),
+            config=Config(
+                signature_version="s3v4",
+                # Beget S3 rejects the newer default flexible checksums.
+                request_checksum_calculation="when_required",
+                response_checksum_validation="when_required",
+            ),
         )
 
     def create_upload_target(
