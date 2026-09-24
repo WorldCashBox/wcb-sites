@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { ActionRow, Panel, StatusBanner } from '@/components/ui'
 import { ApiError, apiFetch } from '@/lib/api'
+import { useActiveSite } from '@/components/ActiveSite'
+import { siteApiPath, siteAppPath } from '@/lib/site'
 import {
   ACTIVE_RELEASE_STATUSES,
   DeploymentState,
@@ -41,6 +43,7 @@ function formatError(error: unknown): string {
 }
 
 export function PublishPanel() {
+  const { siteKey } = useActiveSite()
   const [loadState, setLoadState] = useState<LoadState>('loading')
   const [message, setMessage] = useState('')
   const [actionError, setActionError] = useState('')
@@ -78,14 +81,14 @@ export function PublishPanel() {
         catalogList,
         catalogDep,
       ] = await Promise.all([
-        apiFetch<HomeEntry>('/api/v1/sites/worldcashbox/entries/home'),
-        apiFetch<HomeEntry>('/api/v1/sites/worldcashbox/entries/home-v2'),
-        apiFetch<PromotionEntry[]>('/api/v1/sites/worldcashbox/promotions'),
-        apiFetch<ReleaseRow[]>('/api/v1/sites/worldcashbox/releases'),
-        apiFetch<DeploymentState>('/api/v1/sites/worldcashbox/deployment'),
-        apiFetch<ReleaseRow[]>('/api/v1/sites/worldcashbox/catalog/releases'),
+        apiFetch<HomeEntry>(siteApiPath(siteKey, '/entries/home')),
+        apiFetch<HomeEntry>(siteApiPath(siteKey, '/entries/home-v2')),
+        apiFetch<PromotionEntry[]>(siteApiPath(siteKey, '/promotions')),
+        apiFetch<ReleaseRow[]>(siteApiPath(siteKey, '/releases')),
+        apiFetch<DeploymentState>(siteApiPath(siteKey, '/deployment')),
+        apiFetch<ReleaseRow[]>(siteApiPath(siteKey, '/catalog/releases')),
         apiFetch<DeploymentState>(
-          '/api/v1/sites/worldcashbox/catalog/deployment',
+          siteApiPath(siteKey, '/catalog/deployment'),
         ),
       ])
       setLegacyHome(home.current_revision)
@@ -109,7 +112,7 @@ export function PublishPanel() {
       setLoadState('error')
       setMessage(formatError(error))
     }
-  }, [])
+  }, [siteKey])
 
   useEffect(() => {
     void refresh()
@@ -150,7 +153,7 @@ export function PublishPanel() {
     setActionError('')
     try {
       const created = await apiFetch<ReleaseRow>(
-        '/api/v1/sites/worldcashbox/releases',
+        siteApiPath(siteKey, '/releases'),
         {
           method: 'POST',
           body: JSON.stringify({
@@ -185,7 +188,7 @@ export function PublishPanel() {
     setActionError('')
     try {
       const created = await apiFetch<ReleaseRow>(
-        '/api/v1/sites/worldcashbox/releases',
+        siteApiPath(siteKey, '/releases'),
         {
           method: 'POST',
           body: JSON.stringify({
@@ -215,7 +218,7 @@ export function PublishPanel() {
     setBusy('catalog')
     setActionError('')
     try {
-      await apiFetch<ReleaseRow>('/api/v1/sites/worldcashbox/catalog/releases', {
+      await apiFetch<ReleaseRow>(siteApiPath(siteKey, '/catalog/releases'), {
         method: 'POST',
         body: JSON.stringify({
           expected_observed_release_id:
@@ -244,8 +247,8 @@ export function PublishPanel() {
     setActionError('')
     const base =
       kind === 'content'
-        ? `/api/v1/sites/worldcashbox/releases/${release.id}/retry`
-        : `/api/v1/sites/worldcashbox/catalog/releases/${release.id}/retry`
+        ? siteApiPath(siteKey, `/releases/${release.id}/retry`)
+        : siteApiPath(siteKey, `/catalog/releases/${release.id}/retry`)
     try {
       await apiFetch(base, {
         method: 'POST',
@@ -278,8 +281,8 @@ export function PublishPanel() {
     setActionError('')
     const base =
       kind === 'content'
-        ? `/api/v1/sites/worldcashbox/releases/${release.id}/rollback`
-        : `/api/v1/sites/worldcashbox/catalog/releases/${release.id}/rollback`
+        ? siteApiPath(siteKey, `/releases/${release.id}/rollback`)
+        : siteApiPath(siteKey, `/catalog/releases/${release.id}/rollback`)
     try {
       await apiFetch(base, {
         method: 'POST',
@@ -329,7 +332,9 @@ export function PublishPanel() {
             <p className="sites-meta">
               Черновик главной:{' '}
               {homeV2 ? `#${homeV2.number}` : 'нет — сохраните на странице '}
-              {!homeV2 && <Link href="/home">Главная</Link>}
+              {!homeV2 && (
+                <Link href={siteAppPath(siteKey, '/home')}>Главная</Link>
+              )}
               {homeV2 && (
                 <>
                   {' '}
@@ -418,7 +423,10 @@ export function PublishPanel() {
                   ? 'Публикация…'
                   : 'Опубликовать каталог'}
               </button>
-              <Link className="btn" href="/catalog/products">
+              <Link
+                className="btn"
+                href={siteAppPath(siteKey, '/catalog/products')}
+              >
                 К товарам
               </Link>
             </ActionRow>

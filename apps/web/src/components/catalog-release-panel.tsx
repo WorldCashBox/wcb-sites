@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ActionRow, Panel, StatusBanner } from '@/components/ui'
 import { ApiError, apiFetch } from '@/lib/api'
+import { useActiveSite } from '@/components/ActiveSite'
+import { siteApiPath } from '@/lib/site'
 import {
   ACTIVE_RELEASE_STATUSES,
   DeploymentState,
@@ -28,6 +30,7 @@ function formatError(error: unknown): string {
 }
 
 export function CatalogReleasePanel() {
+  const { siteKey } = useActiveSite()
   const [loadState, setLoadState] = useState<LoadState>('loading')
   const [message, setMessage] = useState('')
   const [actionError, setActionError] = useState('')
@@ -43,8 +46,8 @@ export function CatalogReleasePanel() {
     }
     try {
       const [list, deploy] = await Promise.all([
-        apiFetch<ReleaseRow[]>('/api/v1/sites/worldcashbox/catalog/releases'),
-        apiFetch<DeploymentState>('/api/v1/sites/worldcashbox/catalog/deployment'),
+        apiFetch<ReleaseRow[]>(siteApiPath(siteKey, '/catalog/releases')),
+        apiFetch<DeploymentState>(siteApiPath(siteKey, '/catalog/deployment')),
       ])
       setReleases(list)
       setDeployment(deploy)
@@ -85,7 +88,7 @@ export function CatalogReleasePanel() {
     setBusy('publish')
     setActionError('')
     try {
-      await apiFetch<ReleaseRow>('/api/v1/sites/worldcashbox/catalog/releases', {
+      await apiFetch<ReleaseRow>(siteApiPath(siteKey, '/catalog/releases'), {
         method: 'POST',
         body: JSON.stringify({
           expected_observed_release_id: deployment?.observed?.release_id || null,
@@ -106,7 +109,7 @@ export function CatalogReleasePanel() {
     setActionError('')
     try {
       await apiFetch(
-        `/api/v1/sites/worldcashbox/catalog/releases/${releaseId}/retry`,
+        siteApiPath(siteKey, `/catalog/releases/${releaseId}/retry`),
         { method: 'POST', body: '{}' },
       )
       await refresh(true)
@@ -123,7 +126,7 @@ export function CatalogReleasePanel() {
     setActionError('')
     try {
       await apiFetch(
-        `/api/v1/sites/worldcashbox/catalog/releases/${releaseId}/rollback`,
+        siteApiPath(siteKey, `/catalog/releases/${releaseId}/rollback`),
         {
           method: 'POST',
           body: JSON.stringify({
@@ -142,7 +145,7 @@ export function CatalogReleasePanel() {
   return (
     <Panel
       title="Catalog release (dark)"
-      lead="stream=catalog · worldcashbox-catalog@1 · не пишет products.json"
+      lead="Публикация каталога (dark). Не пишет legacy products.json."
       headingId="catalog-release-heading"
     >
       {loadState === 'loading' ? (

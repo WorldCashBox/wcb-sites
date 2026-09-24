@@ -2,6 +2,8 @@
 
 import { FormEvent, useEffect, useState } from 'react'
 import { ApiError, apiFetch } from '@/lib/api'
+import { useActiveSite } from '@/components/ActiveSite'
+import { siteApiPath } from '@/lib/site'
 import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
 import { MediaPicker, type MediaRef } from '@/components/media-picker'
 
@@ -41,6 +43,7 @@ function emptyPromotion(nextId: number): PromotionPayload {
 }
 
 export function PromotionsEditor() {
+  const { siteKey } = useActiveSite()
   const [entries, setEntries] = useState<Entry[]>([])
   const [entry, setEntry] = useState<Entry | null>(null)
   const [form, setForm] = useState<PromotionPayload>(emptyPromotion(1))
@@ -52,7 +55,7 @@ export function PromotionsEditor() {
 
   async function load(selectId?: number) {
     const loaded = await apiFetch<Entry[]>(
-      '/api/v1/sites/worldcashbox/promotions',
+      siteApiPath(siteKey, '/promotions'),
     )
     setEntries(loaded)
     if (selectId !== undefined) {
@@ -75,7 +78,7 @@ export function PromotionsEditor() {
       setMessage(error.body?.error?.message || error.message)
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [siteKey])
 
   function select(item: Entry) {
     if (!item.current_revision) return
@@ -109,8 +112,8 @@ export function PromotionsEditor() {
     setMessage('')
     try {
       const path = entry
-        ? `/api/v1/sites/worldcashbox/promotions/${form.id}/revisions`
-        : '/api/v1/sites/worldcashbox/promotions'
+        ? siteApiPath(siteKey, `/promotions/${form.id}/revisions`)
+        : siteApiPath(siteKey, '/promotions')
       const revision = await apiFetch<Revision>(path, {
         method: 'POST',
         body: JSON.stringify({
@@ -129,7 +132,7 @@ export function PromotionsEditor() {
         const local = structuredClone(form)
         try {
           const fresh = await apiFetch<Entry>(
-            `/api/v1/sites/worldcashbox/promotions/${form.id}`,
+            siteApiPath(siteKey, `/promotions/${form.id}`),
           )
           setEntry(fresh)
           setForm(local)
@@ -158,7 +161,7 @@ export function PromotionsEditor() {
     setBusy(true)
     try {
       await apiFetch(
-        `/api/v1/sites/worldcashbox/promotions/${form.id}/archive`,
+        siteApiPath(siteKey, `/promotions/${form.id}/archive`),
         {
           method: 'POST',
           body: JSON.stringify({

@@ -3,6 +3,8 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
 import { ApiError, apiFetch } from '@/lib/api'
+import { useActiveSite } from '@/components/ActiveSite'
+import { siteApiPath } from '@/lib/site'
 import { MediaPicker, type MediaRef } from '@/components/media-picker'
 import {
   changedHeroFields,
@@ -18,6 +20,7 @@ type Entry = { current_revision: Revision | null }
 type State = 'loading' | 'ready' | 'saving' | 'saved' | 'error' | 'conflict'
 
 export function HeroEditor() {
+  const { siteKey } = useActiveSite()
   const [entry, setEntry] = useState<Entry | null>(null)
   const [form, setForm] = useState<HeroPayload | null>(null)
   const [state, setState] = useState<State>('loading')
@@ -29,12 +32,12 @@ export function HeroEditor() {
     setState('loading')
     setMessage('')
     try {
-      const loaded = await apiFetch<Entry>('/api/v1/sites/worldcashbox/entries/home-v2')
+      const loaded = await apiFetch<Entry>(siteApiPath(siteKey, '/entries/home-v2'))
       setEntry(loaded)
       if (loaded.current_revision) {
         setForm(loaded.current_revision.payload)
       } else {
-        const legacy = await apiFetch<Entry>('/api/v1/sites/worldcashbox/entries/home')
+        const legacy = await apiFetch<Entry>(siteApiPath(siteKey, '/entries/home'))
         if (!legacy.current_revision) throw new Error('У page.home@1 нет текущей revision.')
         setForm({
           ...structuredClone(legacy.current_revision.payload),
@@ -53,7 +56,7 @@ export function HeroEditor() {
     }
   }
 
-  useEffect(() => { void load() }, [])
+  useEffect(() => { void load() }, [siteKey])
 
   async function fetchLatestForComparison() {
     // A failed refresh must not leave a stale comparison or re-enable saving
@@ -63,7 +66,7 @@ export function HeroEditor() {
     setState('conflict')
     setMessage('Получаем текущую серверную revision; локальный черновик сохранён.')
     try {
-      const latest = await apiFetch<Entry>('/api/v1/sites/worldcashbox/entries/home-v2')
+      const latest = await apiFetch<Entry>(siteApiPath(siteKey, '/entries/home-v2'))
       if (!latest.current_revision) throw new Error('У page.home нет текущей revision.')
       setEntry(latest)
       setServerRevision(latest.current_revision)
@@ -130,7 +133,7 @@ export function HeroEditor() {
     setState('saving')
     setMessage('')
     try {
-      const revision = await apiFetch<Revision>('/api/v1/sites/worldcashbox/entries/home-v2/revisions', {
+      const revision = await apiFetch<Revision>(siteApiPath(siteKey, '/entries/home-v2/revisions'), {
         method: 'POST',
         body: JSON.stringify({ base_revision_id: entry.current_revision?.id || null, payload: form }),
       })

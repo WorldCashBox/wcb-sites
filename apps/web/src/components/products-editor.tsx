@@ -3,6 +3,8 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ApiError, apiFetch } from '@/lib/api'
+import { useActiveSite } from '@/components/ActiveSite'
+import { siteApiPath, siteAppPath } from '@/lib/site'
 import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
 import { MediaPicker, type MediaRef } from '@/components/media-picker'
 
@@ -38,6 +40,7 @@ function emptyProduct(): ProductPayload {
 }
 
 export function ProductsEditor() {
+  const { siteKey } = useActiveSite()
   const router = useRouter()
   const searchParams = useSearchParams()
   const selectedParam = searchParams.get('id')
@@ -70,13 +73,12 @@ export function ProductsEditor() {
     if (productId) params.set('id', productId)
     else params.delete('id')
     const qs = params.toString()
-    router.replace(qs ? `/catalog/products?${qs}` : '/catalog/products')
+    const base = siteAppPath(siteKey, '/catalog/products')
+    router.replace(qs ? `${base}?${qs}` : base)
   }
 
   async function load(selectId?: string) {
-    const loaded = await apiFetch<Entry[]>(
-      '/api/v1/sites/worldcashbox/products',
-    )
+    const loaded = await apiFetch<Entry[]>(siteApiPath(siteKey, '/products'))
     setEntries(loaded)
     const want = selectId || selectedParam || undefined
     if (want) {
@@ -101,7 +103,7 @@ export function ProductsEditor() {
       setMessage(error.body?.error?.message || error.message)
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [siteKey])
 
   useEffect(() => {
     if (!selectedParam || entries.length === 0) return
@@ -139,8 +141,8 @@ export function ProductsEditor() {
     setMessage('')
     try {
       const path = entry
-        ? `/api/v1/sites/worldcashbox/products/${form.id}/revisions`
-        : '/api/v1/sites/worldcashbox/products'
+        ? siteApiPath(siteKey, `/products/${form.id}/revisions`)
+        : siteApiPath(siteKey, '/products')
       const revision = await apiFetch<Revision>(path, {
         method: 'POST',
         body: JSON.stringify({
@@ -159,7 +161,7 @@ export function ProductsEditor() {
       if (err.status === 409 && entry) {
         try {
           const fresh = await apiFetch<Entry>(
-            `/api/v1/sites/worldcashbox/products/${form.id}`,
+            siteApiPath(siteKey, `/products/${form.id}`),
           )
           if (fresh.current_revision) {
             setEntry(fresh)
@@ -187,7 +189,7 @@ export function ProductsEditor() {
     if (!window.confirm(`Архивировать товар «${form.name || form.id}»?`)) return
     setBusy(true)
     try {
-      await apiFetch(`/api/v1/sites/worldcashbox/products/${form.id}/archive`, {
+      await apiFetch(siteApiPath(siteKey, `/products/${form.id}/archive`), {
         method: 'POST',
         body: JSON.stringify({
           expected_revision_id: entry.current_revision.id,

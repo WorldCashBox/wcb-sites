@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ActionRow, Panel, StatusBanner } from '@/components/ui'
 import { ApiError, apiFetch } from '@/lib/api'
+import { useActiveSite } from '@/components/ActiveSite'
+import { siteApiPath } from '@/lib/site'
 
 type HomeEntry = {
   current_revision: { id: string; number: number } | null
@@ -106,6 +108,7 @@ function formatError(error: unknown): string {
 }
 
 export function ReleasePanel() {
+  const { siteKey } = useActiveSite()
   const [loadState, setLoadState] = useState<LoadState>('loading')
   const [message, setMessage] = useState('')
   const [actionError, setActionError] = useState('')
@@ -126,11 +129,11 @@ export function ReleasePanel() {
     }
     try {
       const [home, homeV2, promotions, list, deploy] = await Promise.all([
-        apiFetch<HomeEntry>('/api/v1/sites/worldcashbox/entries/home'),
-        apiFetch<HomeEntry>('/api/v1/sites/worldcashbox/entries/home-v2'),
-        apiFetch<PromotionEntry[]>('/api/v1/sites/worldcashbox/promotions'),
-        apiFetch<ReleaseRow[]>('/api/v1/sites/worldcashbox/releases'),
-        apiFetch<DeploymentState>('/api/v1/sites/worldcashbox/deployment'),
+        apiFetch<HomeEntry>(siteApiPath(siteKey, '/entries/home')),
+        apiFetch<HomeEntry>(siteApiPath(siteKey, '/entries/home-v2')),
+        apiFetch<PromotionEntry[]>(siteApiPath(siteKey, '/promotions')),
+        apiFetch<ReleaseRow[]>(siteApiPath(siteKey, '/releases')),
+        apiFetch<DeploymentState>(siteApiPath(siteKey, '/deployment')),
       ])
       setRevision(home.current_revision)
       setBundleRevision(homeV2.current_revision)
@@ -187,7 +190,7 @@ export function ReleasePanel() {
     setActionError('')
     try {
       const created = await apiFetch<ReleaseRow>(
-        '/api/v1/sites/worldcashbox/releases',
+        siteApiPath(siteKey, '/releases'),
         {
           method: 'POST',
           body: JSON.stringify({
@@ -219,7 +222,7 @@ export function ReleasePanel() {
     setActionError('')
     try {
       const created = await apiFetch<ReleaseRow>(
-        '/api/v1/sites/worldcashbox/releases',
+        siteApiPath(siteKey, '/releases'),
         {
           method: 'POST',
           body: JSON.stringify({
@@ -254,7 +257,7 @@ export function ReleasePanel() {
     setActionError('')
     try {
       const updated = await apiFetch<ReleaseRow>(
-        `/api/v1/sites/worldcashbox/releases/${release.id}/retry`,
+        siteApiPath(siteKey, `/releases/${release.id}/retry`),
         { method: 'POST' },
       )
       setMessage(
@@ -280,7 +283,7 @@ export function ReleasePanel() {
     setActionError('')
     try {
       const created = await apiFetch<ReleaseRow>(
-        `/api/v1/sites/worldcashbox/releases/${release.id}/rollback`,
+        siteApiPath(siteKey, `/releases/${release.id}/rollback`),
         {
           method: 'POST',
           body: JSON.stringify({

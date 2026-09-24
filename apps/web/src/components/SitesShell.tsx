@@ -1,7 +1,7 @@
 'use client'
 
 import type { ReactNode } from 'react'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import {
   AppShell,
   BrandLockup,
@@ -19,6 +19,13 @@ import {
   IconPublish,
   IconSettings,
 } from '@/components/SitesIcons'
+import type { Site } from '@/lib/api'
+import {
+  pathWithinSite,
+  remapPathToSite,
+  siteAppPath,
+  writeLastSiteKey,
+} from '@/lib/site'
 
 const OFFICE_URL = (
   process.env.NEXT_PUBLIC_OFFICE_URL || 'https://office.worldcashbox.ru'
@@ -26,81 +33,73 @@ const OFFICE_URL = (
 
 type NavDef = {
   id: string
-  href: string
+  suffix: string
   label: string
   icon: typeof IconSettings
-  match: (path: string) => boolean
-  group?: string
+  match: (within: string) => boolean
 }
 
 const NAV: NavDef[] = [
   {
     id: 'overview',
-    href: '/',
+    suffix: '',
     label: 'Обзор',
     icon: IconOverview,
     match: (path) => path === '/',
   },
   {
     id: 'home',
-    href: '/home',
+    suffix: '/home',
     label: 'Главная',
     icon: IconHome,
     match: (path) => path === '/home' || path.startsWith('/home/'),
-    group: 'content',
   },
   {
     id: 'promotions',
-    href: '/promotions',
+    suffix: '/promotions',
     label: 'Акции',
     icon: IconPromo,
     match: (path) => path.startsWith('/promotions'),
-    group: 'content',
   },
   {
     id: 'products',
-    href: '/catalog/products',
+    suffix: '/catalog/products',
     label: 'Товары',
     icon: IconCatalog,
     match: (path) => path.startsWith('/catalog/products'),
-    group: 'catalog',
   },
   {
     id: 'categories',
-    href: '/catalog/categories',
+    suffix: '/catalog/categories',
     label: 'Категории',
     icon: IconCategories,
     match: (path) => path.startsWith('/catalog/categories'),
-    group: 'catalog',
   },
   {
     id: 'media',
-    href: '/media',
+    suffix: '/media',
     label: 'Медиа',
     icon: IconMedia,
     match: (path) => path.startsWith('/media'),
-    group: 'site',
   },
   {
     id: 'settings',
-    href: '/settings',
+    suffix: '/settings',
     label: 'Настройки',
     icon: IconSettings,
     match: (path) => path.startsWith('/settings'),
-    group: 'site',
   },
   {
     id: 'publish',
-    href: '/publish',
+    suffix: '/publish',
     label: 'Публикация',
     icon: IconPublish,
     match: (path) => path.startsWith('/publish'),
-    group: 'site',
   },
 ]
 
 const TITLES: Array<{
-  match: (path: string) => boolean
+  match: (within: string) => boolean
   title: string
   lead: string
   wide?: boolean
@@ -108,7 +107,7 @@ const TITLES: Array<{
   {
     match: (path) => path === '/',
     title: 'Обзор',
-    lead: 'WorldCashbox — состояние сайта и быстрые действия',
+    lead: 'Состояние сайта и быстрые действия',
   },
   {
     match: (path) => path.startsWith('/home'),
@@ -153,19 +152,30 @@ const TITLES: Array<{
 type Props = {
   children: ReactNode
   pageActions?: ReactNode
+  siteKey: string
+  sites: Site[]
+  site: Site | null
 }
 
-export function SitesShell({ children, pageActions }: Props) {
+export function SitesShell({
+  children,
+  pageActions,
+  siteKey,
+  sites,
+  site,
+}: Props) {
   const pathname = usePathname() || '/'
-  const meta =
-    TITLES.find((item) => item.match(pathname)) ?? TITLES[0]
+  const router = useRouter()
+  const within = pathWithinSite(pathname, siteKey)
+  const meta = TITLES.find((item) => item.match(within)) ?? TITLES[0]
+  const siteName = site?.name || siteKey
 
   const nav: AppShellNavItem[] = [
-    ...NAV.map(({ id, href, label, icon: Icon, match }) => ({
+    ...NAV.map(({ id, suffix, label, icon: Icon, match }) => ({
       id,
       label,
-      href,
-      active: match(pathname),
+      href: siteAppPath(siteKey, suffix),
+      active: match(within),
       icon: <Icon size={18} />,
     })),
     {
@@ -177,15 +187,54 @@ export function SitesShell({ children, pageActions }: Props) {
     },
   ]
 
+  function onSiteChange(nextKey: string) {
+    if (!nextKey || nextKey === siteKey) return
+    writeLastSiteKey(nextKey)
+    router.push(remapPathToSite(pathname, siteKey, nextKey))
+  }
+
+  const siteSwitcher =
+    sites.length > 0 ? (
+      <div className="sites-site-switch">
+        <label className="sites-site-switch__field">
+          <span className="sites-site-switch__label">Сайт</span>
+          <select
+            className="input"
+            value={siteKey}
+            aria-label="Выбор сайта"
+            onChange={(event) => onSiteChange(event.target.value)}
+          >
+            {sites.map((item) => (
+              <option key={item.id} value={item.site_key}>
+                {item.name}
+              </option>
+            ))}
+            {!sites.some((s) => s.site_key === siteKey) && (
+              <option value={siteKey}>{siteKey}</option>
+            )}
+          </select>
+        </label>
+        {sites.length > 1 ? (
+          <a className="sites-site-switch__all" href="/?pick=1">
+            Все
+          </a>
+        ) : null}
+      </div>
+    ) : null
+
   return (
     <AppShell
       brand={
-        <BrandLockup subtitle="Sites" ariaLabel="WorldCashbox Sites" />
+        <BrandLockup
+          subtitle={siteName}
+          ariaLabel={`Sites · ${siteName}`}
+        />
       }
       nav={nav}
       title={meta.title}
       mainWide={meta.wide}
       pageActions={pageActions}
+      topbarExtra={siteSwitcher}
       sidebarStorageKey="wcb_sites_sidebar_mode"
       sidebarLabel="Навигация Sites"
       topbarEnd={<ThemeToggle storageKey="wcb_sites_theme" />}

@@ -2,6 +2,8 @@
 
 import { ChangeEvent, useEffect, useState } from 'react'
 import { ApiError, apiFetch } from '@/lib/api'
+import { useActiveSite } from '@/components/ActiveSite'
+import { siteApiPath } from '@/lib/site'
 import { Field, StatusBanner } from '@/components/ui'
 
 export type MediaRef = {
@@ -56,18 +58,20 @@ export function MediaPicker({
   value: MediaRef | null
   onChange: (value: MediaRef | null) => void
 }) {
+  const { siteKey } = useActiveSite()
   const [assets, setAssets] = useState<Asset[]>([])
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
 
   async function load() {
-    const loaded = await apiFetch<Asset[]>('/api/v1/sites/worldcashbox/media')
+    const loaded = await apiFetch<Asset[]>(siteApiPath(siteKey, '/media'))
     setAssets(loaded)
   }
 
   useEffect(() => {
     void load().catch(() => setMessage('Не удалось загрузить медиатеку.'))
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [siteKey])
 
   async function upload(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
@@ -77,7 +81,7 @@ export function MediaPicker({
     setMessage('Загрузка и подготовка вариантов…')
     try {
       const intent = await apiFetch<UploadIntent>(
-        '/api/v1/sites/worldcashbox/media/uploads',
+        siteApiPath(siteKey, '/media/uploads'),
         {
           method: 'POST',
           body: JSON.stringify({
@@ -96,7 +100,7 @@ export function MediaPicker({
       })
       if (!uploaded.ok) throw new Error(`Хранилище вернуло HTTP ${uploaded.status}`)
       const version = await apiFetch<Version>(
-        `/api/v1/sites/worldcashbox/media/uploads/${intent.session_id}/complete`,
+        siteApiPath(siteKey, `/media/uploads/${intent.session_id}/complete`),
         { method: 'POST' },
       )
       await load()

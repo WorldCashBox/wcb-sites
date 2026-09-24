@@ -2,6 +2,8 @@
 
 import { FormEvent, useEffect, useState } from 'react'
 import { ApiError, apiFetch } from '@/lib/api'
+import { useActiveSite } from '@/components/ActiveSite'
+import { siteApiPath } from '@/lib/site'
 import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
 
 type Subcategory = { id: string; name: string; order: number }
@@ -31,6 +33,7 @@ function emptyCategory(order: number): Category {
 }
 
 export function TaxonomyEditor() {
+  const { siteKey } = useActiveSite()
   const [entry, setEntry] = useState<Entry | null>(null)
   const [categories, setCategories] = useState<Category[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -51,7 +54,7 @@ export function TaxonomyEditor() {
 
   async function load() {
     const loaded = await apiFetch<Entry>(
-      '/api/v1/sites/worldcashbox/catalog/taxonomy',
+      siteApiPath(siteKey, '/catalog/taxonomy'),
     )
     setEntry(loaded)
     const payload = loaded.current_revision?.payload || { categories: [] }
@@ -69,7 +72,7 @@ export function TaxonomyEditor() {
       setMessage(error.body?.error?.message || error.message)
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [siteKey])
 
   function updateSelected(patch: Partial<Category>) {
     setCategories((current) =>
@@ -170,7 +173,7 @@ export function TaxonomyEditor() {
         payload = { categories: normalized }
       }
       const revision = await apiFetch<Revision>(
-        '/api/v1/sites/worldcashbox/catalog/taxonomy/revisions',
+        siteApiPath(siteKey, '/catalog/taxonomy/revisions'),
         {
           method: 'POST',
           body: JSON.stringify({

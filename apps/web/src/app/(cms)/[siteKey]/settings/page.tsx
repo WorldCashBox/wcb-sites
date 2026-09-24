@@ -4,7 +4,6 @@ import { FormEvent, useEffect, useState } from 'react'
 import {
   ApiError,
   EntryResponse,
-  Site,
   SiteSettingsPayload,
   apiFetch,
   emptyPayload,
@@ -12,6 +11,8 @@ import {
   isDevTokenUiEnabled,
   setDevToken,
 } from '@/lib/api'
+import { useActiveSite } from '@/components/ActiveSite'
+import { siteApiPath } from '@/lib/site'
 import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
 
 type UiState =
@@ -24,8 +25,8 @@ type UiState =
   | 'conflict'
 
 export default function SettingsPage() {
+  const { siteKey, site } = useActiveSite()
   const [tokenInput, setTokenInput] = useState('')
-  const [sites, setSites] = useState<Site[]>([])
   const [entry, setEntry] = useState<EntryResponse | null>(null)
   const [form, setForm] = useState<SiteSettingsPayload>(emptyPayload())
   const [state, setState] = useState<UiState>('loading')
@@ -45,16 +46,8 @@ export default function SettingsPage() {
     setFieldErrors([])
     setConflict(null)
     try {
-      const loadedSites = await apiFetch<Site[]>('/api/v1/sites')
-      setSites(loadedSites)
-      if (loadedSites.length === 0) {
-        setEntry(null)
-        setState('empty')
-        setMessage('Нет доступных сайтов для этой организации.')
-        return
-      }
       const loadedEntry = await apiFetch<EntryResponse>(
-        '/api/v1/sites/worldcashbox/entries/site-settings',
+        siteApiPath(siteKey, '/entries/site-settings'),
       )
       setEntry(loadedEntry)
       if (!loadedEntry.current_revision) {
@@ -79,7 +72,7 @@ export default function SettingsPage() {
   useEffect(() => {
     void loadAll()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [siteKey])
 
   function updateField(path: string, value: string) {
     setForm((current) => {
@@ -106,7 +99,7 @@ export default function SettingsPage() {
     setConflict(null)
     try {
       const revision = await apiFetch<EntryResponse['current_revision']>(
-        '/api/v1/sites/worldcashbox/entries/site-settings/revisions',
+        siteApiPath(siteKey, '/entries/site-settings/revisions'),
         {
           method: 'POST',
           body: JSON.stringify({
@@ -121,7 +114,7 @@ export default function SettingsPage() {
       setEntry({
         ...(entry || {
           id: '',
-          site_key: 'worldcashbox',
+          site_key: siteKey,
           content_type: 'site_settings',
           schema_version: 1,
           entry_key: 'site-settings',
@@ -146,7 +139,7 @@ export default function SettingsPage() {
         )
         try {
           const fresh = await apiFetch<EntryResponse>(
-            '/api/v1/sites/worldcashbox/entries/site-settings',
+            siteApiPath(siteKey, '/entries/site-settings'),
           )
           setEntry(fresh)
         } catch {
@@ -237,16 +230,10 @@ export default function SettingsPage() {
         <StatusBanner tone="info">Сохранение…</StatusBanner>
       )}
 
-      {sites.length > 0 && (
-        <p className="sites-meta">
-          Сайт:{' '}
-          {sites.map((site) => (
-            <span key={site.id}>
-              {site.name} <code className="muted">({site.site_key})</code>
-            </span>
-          ))}
-        </p>
-      )}
+      <p className="sites-meta">
+        Сайт: {site.name}{' '}
+        <code className="muted">({site.site_key})</code>
+      </p>
 
       {fieldErrors.length > 0 && (
         <StatusBanner tone="error">
