@@ -56,7 +56,10 @@ export function HeroEditor() {
     }
   }
 
-  useEffect(() => { void load() }, [siteKey])
+  useEffect(() => {
+    void load()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [siteKey])
 
   async function fetchLatestForComparison() {
     // A failed refresh must not leave a stale comparison or re-enable saving

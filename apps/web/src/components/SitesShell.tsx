@@ -1,6 +1,7 @@
 'use client'
 
 import type { ReactNode } from 'react'
+import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
   AppShell,
@@ -215,9 +216,9 @@ export function SitesShell({
           </select>
         </label>
         {sites.length > 1 ? (
-          <a className="sites-site-switch__all" href="/?pick=1">
+          <Link className="sites-site-switch__all" href="/?pick=1">
             Все
-          </a>
+          </Link>
         ) : null}
       </div>
     ) : null

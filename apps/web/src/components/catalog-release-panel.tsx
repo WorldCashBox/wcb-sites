@@ -56,7 +56,7 @@ export function CatalogReleasePanel() {
       setLoadState('error')
       setMessage(formatError(error))
     }
-  }, [])
+  }, [siteKey])
 
   useEffect(() => {
     void refresh()

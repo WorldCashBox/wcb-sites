@@ -154,7 +154,7 @@ export function ReleasePanel() {
       setLoadState('error')
       setMessage(formatError(error))
     }
-  }, [])
+  }, [siteKey])
 
   useEffect(() => {
     void refresh()
