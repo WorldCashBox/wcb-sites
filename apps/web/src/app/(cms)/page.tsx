@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { ActionRow, Panel, StatusBanner } from '@/components/ui'
-import { ApiError, apiFetch, officeLoginUrl } from '@/lib/api'
+import { ApiError, apiFetch } from '@/lib/api'
 import {
   DeploymentState,
   humanSync,
@@ -18,11 +18,8 @@ type OverviewState = {
 }
 
 export default function OverviewPage() {
-  const [state, setState] = useState<'loading' | 'ready' | 'error' | 'unauthorized'>(
-    'loading',
-  )
+  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [message, setMessage] = useState('')
-  const [loginHref, setLoginHref] = useState('')
   const [data, setData] = useState<OverviewState | null>(null)
 
   useEffect(() => {
@@ -48,14 +45,7 @@ export default function OverviewPage() {
       } catch (error) {
         const err = error as Error & { body?: ApiError; status?: number }
         if (err.status === 401) {
-          const next =
-            typeof window !== 'undefined'
-              ? window.location.href
-              : process.env.NEXT_PUBLIC_SITES_WEB_ORIGIN ||
-                'http://localhost:3010'
-          setLoginHref(officeLoginUrl(next))
-          setState('unauthorized')
-          setMessage('Нужен вход через Office.')
+          // apiFetch already redirects to Office login
           return
         }
         setState('error')
@@ -69,16 +59,6 @@ export default function OverviewPage() {
     <div className="sites-stack">
       {state === 'loading' && (
         <StatusBanner tone="info">Загрузка…</StatusBanner>
-      )}
-      {state === 'unauthorized' && (
-        <StatusBanner tone="warning">
-          {message}
-          <ActionRow>
-            <a className="btn btn-primary" href={loginHref}>
-              Войти через Office
-            </a>
-          </ActionRow>
-        </StatusBanner>
       )}
       {state === 'error' && (
         <StatusBanner tone="error">{message}</StatusBanner>
@@ -151,4 +131,3 @@ export default function OverviewPage() {
     </div>
   )
 }
-

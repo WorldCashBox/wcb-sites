@@ -98,6 +98,27 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     headers,
     credentials: 'include',
   })
+
+  if (response.status === 401) {
+    if (typeof window !== 'undefined' && !isDevTokenUiEnabled()) {
+      window.location.href = officeLoginUrl(window.location.href)
+    }
+    const error = {
+      error: {
+        code: 'unauthorized',
+        message: 'Unauthorized',
+        request_id: response.headers.get('x-request-id') || '',
+      },
+    } as ApiError
+    const err = new Error(error.error.message) as Error & {
+      status: number
+      body: ApiError
+    }
+    err.status = 401
+    err.body = error
+    throw err
+  }
+
   const text = await response.text()
   const data = text ? JSON.parse(text) : null
   if (!response.ok) {

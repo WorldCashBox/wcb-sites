@@ -10,7 +10,6 @@ import {
   emptyPayload,
   getDevToken,
   isDevTokenUiEnabled,
-  officeLoginUrl,
   setDevToken,
 } from '@/lib/api'
 import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
@@ -23,7 +22,6 @@ type UiState =
   | 'saving'
   | 'saved'
   | 'conflict'
-  | 'unauthorized'
 
 export default function SettingsPage() {
   const [tokenInput, setTokenInput] = useState('')
@@ -39,7 +37,6 @@ export default function SettingsPage() {
     expected?: string
     actual?: string
   } | null>(null)
-  const [loginHref, setLoginHref] = useState('')
   const allowDevToken = isDevTokenUiEnabled()
 
   async function loadAll() {
@@ -71,13 +68,7 @@ export default function SettingsPage() {
     } catch (error) {
       const err = error as Error & { body?: ApiError; status?: number }
       if (err.status === 401) {
-        const next =
-          typeof window !== 'undefined'
-            ? window.location.href
-            : process.env.NEXT_PUBLIC_SITES_WEB_ORIGIN || 'http://localhost:3010'
-        setLoginHref(officeLoginUrl(next))
-        setState('unauthorized')
-        setMessage('Нужен вход через Office.')
+        // apiFetch already redirects to Office login
         return
       }
       setState('error')
@@ -144,13 +135,7 @@ export default function SettingsPage() {
     } catch (error) {
       const err = error as Error & { body?: ApiError; status?: number }
       if (err.status === 401) {
-        const next =
-          typeof window !== 'undefined'
-            ? window.location.href
-            : process.env.NEXT_PUBLIC_SITES_WEB_ORIGIN || 'http://localhost:3010'
-        setLoginHref(officeLoginUrl(next))
-        setState('unauthorized')
-        setMessage('Сессия истекла. Войдите через Office.')
+        // apiFetch already redirects to Office login
         return
       }
       if (err.status === 409 && err.body?.error) {
@@ -221,17 +206,6 @@ export default function SettingsPage() {
             </ActionRow>
           </form>
         </Panel>
-      )}
-
-      {state === 'unauthorized' && (
-        <StatusBanner tone="warning">
-          {message}
-          <div className="sites-actions" style={{ marginTop: 8 }}>
-            <a className="btn btn-primary" href={loginHref}>
-              Войти через Office
-            </a>
-          </div>
-        </StatusBanner>
       )}
 
       {state === 'loading' && (
