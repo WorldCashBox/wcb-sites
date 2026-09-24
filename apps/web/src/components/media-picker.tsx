@@ -170,7 +170,7 @@ export function MediaPicker({
         />
       </label>
       <Field
-        label="alt (обязательно)"
+        label="Подпись к изображению (alt)"
         value={value?.alt || ''}
         onChange={(alt) => value && onChange({ ...value, alt })}
       />

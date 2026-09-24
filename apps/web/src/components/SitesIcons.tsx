@@ -65,7 +65,89 @@ export function IconCatalog(props: IconProps = {}) {
   )
 }
 
-export function IconRelease(props: IconProps = {}) {
+export function IconOverview(props: IconProps = {}) {
+  return (
+    <svg {...stroke(props)}>
+      <rect
+        x="4"
+        y="4"
+        width="7"
+        height="7"
+        rx="1.2"
+        stroke="currentColor"
+        strokeWidth="1.75"
+      />
+      <rect
+        x="13"
+        y="4"
+        width="7"
+        height="7"
+        rx="1.2"
+        stroke="currentColor"
+        strokeWidth="1.75"
+      />
+      <rect
+        x="4"
+        y="13"
+        width="7"
+        height="7"
+        rx="1.2"
+        stroke="currentColor"
+        strokeWidth="1.75"
+      />
+      <rect
+        x="13"
+        y="13"
+        width="7"
+        height="7"
+        rx="1.2"
+        stroke="currentColor"
+        strokeWidth="1.75"
+      />
+    </svg>
+  )
+}
+
+export function IconCategories(props: IconProps = {}) {
+  return (
+    <svg {...stroke(props)}>
+      <path
+        d="M6 5.5h12M6 12h12M6 18.5h8"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+      <circle cx="4" cy="5.5" r="1" fill="currentColor" />
+      <circle cx="4" cy="12" r="1" fill="currentColor" />
+      <circle cx="4" cy="18.5" r="1" fill="currentColor" />
+    </svg>
+  )
+}
+
+export function IconMedia(props: IconProps = {}) {
+  return (
+    <svg {...stroke(props)}>
+      <rect
+        x="3.5"
+        y="5"
+        width="17"
+        height="14"
+        rx="1.5"
+        stroke="currentColor"
+        strokeWidth="1.75"
+      />
+      <circle cx="9" cy="11" r="1.75" stroke="currentColor" strokeWidth="1.5" />
+      <path
+        d="M3.5 16.5 9 13l3.5 2.5L15 13l5.5 3.5"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+export function IconPublish(props: IconProps = {}) {
   return (
     <svg {...stroke(props)}>
       <path
@@ -83,6 +165,11 @@ export function IconRelease(props: IconProps = {}) {
       />
     </svg>
   )
+}
+
+/** @deprecated use IconPublish */
+export function IconRelease(props: IconProps = {}) {
+  return <IconPublish {...props} />
 }
 
 export function IconOffice(props: IconProps = {}) {

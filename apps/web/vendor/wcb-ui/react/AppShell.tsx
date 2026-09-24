@@ -33,6 +33,10 @@ export type AppShellProps = {
   title?: string
   topbarExtra?: ReactNode
   topbarEnd?: ReactNode
+  /** Primary page actions (Save / Publish) under the topbar, above children */
+  pageActions?: ReactNode
+  /** Wider main column for list+detail workspaces */
+  mainWide?: boolean
   children: ReactNode
   /** localStorage key for sidebar mode */
   sidebarStorageKey?: string
@@ -242,6 +246,8 @@ export function AppShell({
   title,
   topbarExtra,
   topbarEnd,
+  pageActions,
+  mainWide = false,
   children,
   sidebarStorageKey = 'wcb_sidebar_mode',
   sidebarLabel = 'Навигация',
@@ -425,7 +431,14 @@ export function AppShell({
           {topbarExtra ? <div className="topbar-extra">{topbarExtra}</div> : null}
           {topbarEnd ? <div className="topbar-user">{topbarEnd}</div> : null}
         </header>
-        <main id="main-content" className="main" tabIndex={-1}>
+        <main
+          id="main-content"
+          className={mainWide ? 'main main--wide' : 'main'}
+          tabIndex={-1}
+        >
+          {pageActions ? (
+            <div className="page-actions">{pageActions}</div>
+          ) : null}
           {children}
         </main>
       </div>

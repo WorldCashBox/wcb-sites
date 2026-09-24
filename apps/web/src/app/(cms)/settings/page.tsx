@@ -14,13 +14,6 @@ import {
   setDevToken,
 } from '@/lib/api'
 import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
-import { SitesShell, type SitesSection } from '@/components/SitesShell'
-import { HeroEditor } from '@/components/hero-editor'
-import { PromotionsEditor } from '@/components/promotions-editor'
-import { ReleasePanel } from '@/components/release-panel'
-import { TaxonomyEditor } from '@/components/taxonomy-editor'
-import { ProductsEditor } from '@/components/products-editor'
-import { CatalogReleasePanel } from '@/components/catalog-release-panel'
 
 type UiState =
   | 'loading'
@@ -32,8 +25,7 @@ type UiState =
   | 'conflict'
   | 'unauthorized'
 
-export default function HomePage() {
-  const [section, setSection] = useState<SitesSection>('settings')
+export default function SettingsPage() {
   const [tokenInput, setTokenInput] = useState('')
   const [sites, setSites] = useState<Site[]>([])
   const [entry, setEntry] = useState<EntryResponse | null>(null)
@@ -71,7 +63,7 @@ export default function HomePage() {
       if (!loadedEntry.current_revision) {
         setForm(emptyPayload())
         setState('empty')
-        setMessage('У site_settings нет текущей revision.')
+        setMessage('Контакты ещё не заданы — заполните форму и сохраните.')
         return
       }
       setForm(loadedEntry.current_revision.payload)
@@ -85,7 +77,7 @@ export default function HomePage() {
             : process.env.NEXT_PUBLIC_SITES_WEB_ORIGIN || 'http://localhost:3010'
         setLoginHref(officeLoginUrl(next))
         setState('unauthorized')
-        setMessage('Нужен вход через Office (httpOnly cookie wcb_access).')
+        setMessage('Нужен вход через Office.')
         return
       }
       setState('error')
@@ -116,7 +108,7 @@ export default function HomePage() {
 
   async function onSave(event: FormEvent) {
     event.preventDefault()
-    if (!entry?.current_revision) return
+    if (!entry?.current_revision && state !== 'empty') return
     setState('saving')
     setMessage('')
     setFieldErrors([])
@@ -127,21 +119,28 @@ export default function HomePage() {
         {
           method: 'POST',
           body: JSON.stringify({
-            base_revision_id: entry.current_revision.id,
+            base_revision_id: entry?.current_revision?.id ?? null,
             payload: form,
           }),
         },
       )
       if (!revision) {
-        throw new Error('Пустой ответ revision')
+        throw new Error('Пустой ответ при сохранении')
       }
       setEntry({
-        ...entry,
+        ...(entry || {
+          id: '',
+          site_key: 'worldcashbox',
+          content_type: 'site_settings',
+          schema_version: 1,
+          entry_key: 'site-settings',
+          current_revision: null,
+        }),
         current_revision: revision,
       })
       setForm(revision.payload)
       setState('saved')
-      setMessage(`Сохранена revision #${revision.number}`)
+      setMessage('Черновик сохранён. Чтобы изменения попали на сайт — опубликуйте.')
     } catch (error) {
       const err = error as Error & { body?: ApiError; status?: number }
       if (err.status === 401) {
@@ -158,7 +157,7 @@ export default function HomePage() {
         setState('conflict')
         setConflict(err.body.error.details || null)
         setMessage(
-          'Конфликт revision: на сервере уже есть более новая версия. Ваши значения сохранены в форме — перенесите нужное и сохраните снова.',
+          'Кто-то уже сохранил более новую версию. Ваши значения в форме — перенесите нужное и сохраните снова.',
         )
         try {
           const fresh = await apiFetch<EntryResponse>(
@@ -166,7 +165,7 @@ export default function HomePage() {
           )
           setEntry(fresh)
         } catch {
-          // keep local form values even if refresh fails
+          // keep local form
         }
         return
       }
@@ -193,10 +192,11 @@ export default function HomePage() {
     state === 'saved' ||
     state === 'conflict' ||
     state === 'error' ||
-    state === 'saving'
+    state === 'saving' ||
+    state === 'empty'
 
   return (
-    <SitesShell section={section} onSectionChange={setSection}>
+    <div className="sites-stack">
       {allowDevToken && (
         <Panel
           title="Dev token"
@@ -234,146 +234,123 @@ export default function HomePage() {
         </StatusBanner>
       )}
 
-      {section === 'settings' && (
-        <div className="sites-stack">
-          {state === 'loading' && (
-            <StatusBanner tone="info">Загрузка…</StatusBanner>
+      {state === 'loading' && (
+        <StatusBanner tone="info">Загрузка…</StatusBanner>
+      )}
+      {state === 'empty' && message && (
+        <StatusBanner tone="info">{message}</StatusBanner>
+      )}
+      {state === 'error' && <StatusBanner tone="error">{message}</StatusBanner>}
+      {state === 'saved' && (
+        <StatusBanner tone="success">{message}</StatusBanner>
+      )}
+      {state === 'conflict' && (
+        <StatusBanner tone="warning">
+          {message}
+          {conflict?.expected && conflict?.actual && (
+            <details className="sites-support" style={{ marginTop: 8 }}>
+              <summary>Для поддержки</summary>
+              <div>
+                expected: <code>{conflict.expected}</code>
+                <br />
+                actual: <code>{conflict.actual}</code>
+              </div>
+            </details>
           )}
-          {state === 'empty' && <StatusBanner tone="info">{message}</StatusBanner>}
-          {state === 'error' && <StatusBanner tone="error">{message}</StatusBanner>}
-          {state === 'saved' && (
-            <StatusBanner tone="success">{message}</StatusBanner>
-          )}
-          {state === 'conflict' && (
-            <StatusBanner tone="warning">
-              {message}
-              {conflict?.expected && conflict?.actual && (
-                <div style={{ marginTop: 8 }}>
-                  expected: <code>{conflict.expected}</code>
-                  <br />
-                  actual: <code>{conflict.actual}</code>
-                </div>
-              )}
-            </StatusBanner>
-          )}
-          {state === 'saving' && (
-            <StatusBanner tone="info">Сохранение…</StatusBanner>
-          )}
-
-          {sites.length > 0 && (
-            <Panel title="Доступные сайты" headingId="sites-list-heading">
-              <ul className="sites-list">
-                {sites.map((site) => (
-                  <li key={site.id} className="sites-list__item">
-                    {site.name}{' '}
-                    <code className="muted">({site.site_key})</code>
-                  </li>
-                ))}
-              </ul>
-            </Panel>
-          )}
-
-          {entry?.current_revision && (
-            <p className="sites-meta">
-              Текущая revision #{entry.current_revision.number} ·{' '}
-              <code>{entry.current_revision.id}</code>
-            </p>
-          )}
-
-          {fieldErrors.length > 0 && (
-            <StatusBanner tone="error">
-              <ul style={{ margin: 0, paddingLeft: 18 }}>
-                {fieldErrors.map((item) => (
-                  <li key={`${item.path}-${item.message}`}>
-                    <code>{item.path}</code>: {item.message}
-                  </li>
-                ))}
-              </ul>
-            </StatusBanner>
-          )}
-
-          {showForm && (
-            <Panel
-              title="site_settings"
-              lead="Контакты и адрес на публичном сайте"
-              headingId="settings-form-heading"
-            >
-              <form onSubmit={onSave}>
-                <Field
-                  label="Название бренда"
-                  value={form.brand_name}
-                  onChange={(value) => updateField('brand_name', value)}
-                />
-                <Field
-                  label="Телефон (E.164)"
-                  value={form.phone.e164}
-                  onChange={(value) => updateField('phone.e164', value)}
-                />
-                <Field
-                  label="Телефон (отображение)"
-                  value={form.phone.display}
-                  onChange={(value) => updateField('phone.display', value)}
-                />
-                <Field
-                  label="Email"
-                  value={form.email}
-                  onChange={(value) => updateField('email', value)}
-                />
-                <Field
-                  label="Регион"
-                  value={form.address.region}
-                  onChange={(value) => updateField('address.region', value)}
-                />
-                <Field
-                  label="Город"
-                  value={form.address.locality}
-                  onChange={(value) => updateField('address.locality', value)}
-                />
-                <Field
-                  label="Улица"
-                  value={form.address.street}
-                  onChange={(value) => updateField('address.street', value)}
-                />
-                <Field
-                  label="Офис"
-                  value={form.address.office}
-                  onChange={(value) => updateField('address.office', value)}
-                />
-                <Field
-                  label="Текст в подвале"
-                  value={form.footer.contact_copy}
-                  onChange={(value) => updateField('footer.contact_copy', value)}
-                  multiline
-                />
-                <ActionRow>
-                  <button
-                    type="submit"
-                    className="btn btn-primary"
-                    disabled={state === 'saving'}
-                  >
-                    Сохранить новую revision
-                  </button>
-                </ActionRow>
-              </form>
-            </Panel>
-          )}
-        </div>
+        </StatusBanner>
+      )}
+      {state === 'saving' && (
+        <StatusBanner tone="info">Сохранение…</StatusBanner>
       )}
 
-      {section === 'home' && <HeroEditor />}
-      {section === 'promotions' && <PromotionsEditor />}
-      {section === 'catalog' && (
-        <div className="sites-stack">
-          <TaxonomyEditor />
-          <ProductsEditor />
-        </div>
+      {sites.length > 0 && (
+        <p className="sites-meta">
+          Сайт:{' '}
+          {sites.map((site) => (
+            <span key={site.id}>
+              {site.name} <code className="muted">({site.site_key})</code>
+            </span>
+          ))}
+        </p>
       )}
-      {section === 'releases' && (
-        <div className="sites-stack">
-          <ReleasePanel />
-          <CatalogReleasePanel />
-        </div>
+
+      {fieldErrors.length > 0 && (
+        <StatusBanner tone="error">
+          <ul style={{ margin: 0, paddingLeft: 18 }}>
+            {fieldErrors.map((item) => (
+              <li key={`${item.path}-${item.message}`}>
+                {item.message}
+              </li>
+            ))}
+          </ul>
+        </StatusBanner>
       )}
-    </SitesShell>
+
+      {showForm && (
+        <Panel
+          title="Контакты и адрес"
+          lead="Эти данные показываются на публичном сайте"
+          headingId="settings-form-heading"
+        >
+          <form onSubmit={onSave}>
+            <Field
+              label="Название бренда"
+              value={form.brand_name}
+              onChange={(value) => updateField('brand_name', value)}
+            />
+            <Field
+              label="Телефон (международный формат)"
+              value={form.phone.e164}
+              onChange={(value) => updateField('phone.e164', value)}
+            />
+            <Field
+              label="Телефон (как показывать)"
+              value={form.phone.display}
+              onChange={(value) => updateField('phone.display', value)}
+            />
+            <Field
+              label="Email"
+              value={form.email}
+              onChange={(value) => updateField('email', value)}
+            />
+            <Field
+              label="Регион"
+              value={form.address.region}
+              onChange={(value) => updateField('address.region', value)}
+            />
+            <Field
+              label="Город"
+              value={form.address.locality}
+              onChange={(value) => updateField('address.locality', value)}
+            />
+            <Field
+              label="Улица"
+              value={form.address.street}
+              onChange={(value) => updateField('address.street', value)}
+            />
+            <Field
+              label="Офис"
+              value={form.address.office}
+              onChange={(value) => updateField('address.office', value)}
+            />
+            <Field
+              label="Текст в подвале"
+              value={form.footer.contact_copy}
+              onChange={(value) => updateField('footer.contact_copy', value)}
+              multiline
+            />
+            <ActionRow>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={state === 'saving'}
+              >
+                Сохранить черновик
+              </button>
+            </ActionRow>
+          </form>
+        </Panel>
+      )}
+    </div>
   )
 }

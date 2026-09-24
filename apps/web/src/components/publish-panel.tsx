@@ -1,0 +1,504 @@
+'use client'
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
+import { ActionRow, Panel, StatusBanner } from '@/components/ui'
+import { ApiError, apiFetch } from '@/lib/api'
+import {
+  ACTIVE_RELEASE_STATUSES,
+  DeploymentState,
+  RELEASE_POLL_MS,
+  ReleaseRow,
+  humanStatus,
+  humanSync,
+  syncTone,
+} from '@/lib/releases'
+
+type HomeEntry = {
+  current_revision: { id: string; number: number } | null
+}
+
+type PromotionEntry = {
+  current_revision: {
+    id: string
+    number: number
+    payload: { id: number; order: number }
+  } | null
+}
+
+type ActionBusy = 'content' | 'catalog' | 'retry' | 'rollback' | null
+type LoadState = 'loading' | 'ready' | 'error'
+
+function formatError(error: unknown): string {
+  const err = error as Error & { body?: ApiError; status?: number }
+  if (err.status === 403) {
+    return (
+      err.body?.error?.message ||
+      'Недостаточно прав для публикации (нужна роль publish/admin).'
+    )
+  }
+  return err.body?.error?.message || err.message || 'Ошибка запроса'
+}
+
+export function PublishPanel() {
+  const [loadState, setLoadState] = useState<LoadState>('loading')
+  const [message, setMessage] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [contentReleases, setContentReleases] = useState<ReleaseRow[]>([])
+  const [catalogReleases, setCatalogReleases] = useState<ReleaseRow[]>([])
+  const [contentDeploy, setContentDeploy] = useState<DeploymentState | null>(
+    null,
+  )
+  const [catalogDeploy, setCatalogDeploy] = useState<DeploymentState | null>(
+    null,
+  )
+  const [homeV2, setHomeV2] = useState<{ id: string; number: number } | null>(
+    null,
+  )
+  const [legacyHome, setLegacyHome] = useState<{
+    id: string
+    number: number
+  } | null>(null)
+  const [promotionRevisions, setPromotionRevisions] = useState<string[]>([])
+  const [busy, setBusy] = useState<ActionBusy>(null)
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  const refresh = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoadState('loading')
+      setMessage('')
+    }
+    try {
+      const [
+        home,
+        homeV2Entry,
+        promotions,
+        contentList,
+        contentDep,
+        catalogList,
+        catalogDep,
+      ] = await Promise.all([
+        apiFetch<HomeEntry>('/api/v1/sites/worldcashbox/entries/home'),
+        apiFetch<HomeEntry>('/api/v1/sites/worldcashbox/entries/home-v2'),
+        apiFetch<PromotionEntry[]>('/api/v1/sites/worldcashbox/promotions'),
+        apiFetch<ReleaseRow[]>('/api/v1/sites/worldcashbox/releases'),
+        apiFetch<DeploymentState>('/api/v1/sites/worldcashbox/deployment'),
+        apiFetch<ReleaseRow[]>('/api/v1/sites/worldcashbox/catalog/releases'),
+        apiFetch<DeploymentState>(
+          '/api/v1/sites/worldcashbox/catalog/deployment',
+        ),
+      ])
+      setLegacyHome(home.current_revision)
+      setHomeV2(homeV2Entry.current_revision)
+      setPromotionRevisions(
+        promotions
+          .filter((entry) => entry.current_revision !== null)
+          .sort(
+            (left, right) =>
+              (left.current_revision?.payload.order ?? 0) -
+              (right.current_revision?.payload.order ?? 0),
+          )
+          .map((entry) => entry.current_revision!.id),
+      )
+      setContentReleases(contentList)
+      setContentDeploy(contentDep)
+      setCatalogReleases(catalogList)
+      setCatalogDeploy(catalogDep)
+      setLoadState('ready')
+    } catch (error) {
+      setLoadState('error')
+      setMessage(formatError(error))
+    }
+  }, [])
+
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  const needsPoll =
+    contentReleases.some((row) => ACTIVE_RELEASE_STATUSES.has(row.status)) ||
+    catalogReleases.some((row) => ACTIVE_RELEASE_STATUSES.has(row.status))
+
+  useEffect(() => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current)
+      pollRef.current = null
+    }
+    if (!needsPoll) return
+    pollRef.current = setInterval(() => {
+      void refresh(true)
+    }, RELEASE_POLL_MS)
+    return () => {
+      if (pollRef.current) {
+        clearInterval(pollRef.current)
+        pollRef.current = null
+      }
+    }
+  }, [needsPoll, refresh])
+
+  async function publishContent() {
+    if (!homeV2 || busy) return
+    const expected = contentDeploy?.observed?.release_id ?? null
+    if (
+      !window.confirm(
+        `Опубликовать главную и ${promotionRevisions.length} акций?\nЧерновики на сайте обновятся после доставки.`,
+      )
+    ) {
+      return
+    }
+    setBusy('content')
+    setActionError('')
+    try {
+      const created = await apiFetch<ReleaseRow>(
+        '/api/v1/sites/worldcashbox/releases',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            home_revision_id: homeV2.id,
+            promotion_revision_ids: promotionRevisions,
+            expected_observed_release_id: expected,
+          }),
+        },
+      )
+      setMessage(
+        `Публикация #${created.number} создана (${humanStatus(created.status)}).`,
+      )
+      await refresh(true)
+    } catch (error) {
+      setActionError(formatError(error))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function publishLegacyHome() {
+    if (!legacyHome || busy) return
+    const expected = contentDeploy?.observed?.release_id ?? null
+    if (
+      !window.confirm(
+        'Опубликовать только старую версию главной (без медиа v2)? Обычно нужен основной путь «Главная + акции».',
+      )
+    ) {
+      return
+    }
+    setBusy('content')
+    setActionError('')
+    try {
+      const created = await apiFetch<ReleaseRow>(
+        '/api/v1/sites/worldcashbox/releases',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            revision_id: legacyHome.id,
+            expected_observed_release_id: expected,
+          }),
+        },
+      )
+      setMessage(`Публикация #${created.number}: ${humanStatus(created.status)}.`)
+      await refresh(true)
+    } catch (error) {
+      setActionError(formatError(error))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function publishCatalog() {
+    if (busy) return
+    if (
+      !window.confirm(
+        'Опубликовать каталог (товары и категории)? Публичный сайт переключится на CMS-каталог после cutover.',
+      )
+    ) {
+      return
+    }
+    setBusy('catalog')
+    setActionError('')
+    try {
+      await apiFetch<ReleaseRow>('/api/v1/sites/worldcashbox/catalog/releases', {
+        method: 'POST',
+        body: JSON.stringify({
+          expected_observed_release_id:
+            catalogDeploy?.observed?.release_id || null,
+        }),
+      })
+      setMessage('Каталог поставлен в очередь на публикацию.')
+      await refresh(true)
+    } catch (error) {
+      setActionError(formatError(error))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function retry(
+    kind: 'content' | 'catalog',
+    release: ReleaseRow,
+  ) {
+    if (busy) return
+    if (release.status !== 'failed' && release.status !== 'unknown') return
+    if (!window.confirm(`Повторить доставку публикации #${release.number}?`)) {
+      return
+    }
+    setBusy('retry')
+    setActionError('')
+    const base =
+      kind === 'content'
+        ? `/api/v1/sites/worldcashbox/releases/${release.id}/retry`
+        : `/api/v1/sites/worldcashbox/catalog/releases/${release.id}/retry`
+    try {
+      await apiFetch(base, {
+        method: 'POST',
+        body: kind === 'catalog' ? '{}' : undefined,
+      })
+      setMessage(`Публикация #${release.number} снова в очереди.`)
+      await refresh(true)
+    } catch (error) {
+      setActionError(formatError(error))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function rollback(
+    kind: 'content' | 'catalog',
+    release: ReleaseRow,
+  ) {
+    if (busy || release.status !== 'succeeded') return
+    const deploy = kind === 'content' ? contentDeploy : catalogDeploy
+    const expected = deploy?.observed?.release_id ?? null
+    if (
+      !window.confirm(
+        `Откатить сайт к публикации #${release.number}? Будет создана новая запись отката.`,
+      )
+    ) {
+      return
+    }
+    setBusy('rollback')
+    setActionError('')
+    const base =
+      kind === 'content'
+        ? `/api/v1/sites/worldcashbox/releases/${release.id}/rollback`
+        : `/api/v1/sites/worldcashbox/catalog/releases/${release.id}/rollback`
+    try {
+      await apiFetch(base, {
+        method: 'POST',
+        body: JSON.stringify({ expected_observed_release_id: expected }),
+      })
+      setMessage(`Откат к #${release.number} запущен.`)
+      await refresh(true)
+    } catch (error) {
+      setActionError(formatError(error))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <div className="sites-stack">
+      {loadState === 'loading' && (
+        <StatusBanner tone="info">Загрузка статуса…</StatusBanner>
+      )}
+      {loadState === 'error' && (
+        <StatusBanner tone="error">
+          {message}
+          <ActionRow>
+            <button type="button" className="btn" onClick={() => void refresh()}>
+              Повторить
+            </button>
+          </ActionRow>
+        </StatusBanner>
+      )}
+      {message && loadState === 'ready' && (
+        <StatusBanner tone="info">{message}</StatusBanner>
+      )}
+      {actionError && <StatusBanner tone="error">{actionError}</StatusBanner>}
+
+      {loadState === 'ready' && (
+        <>
+          <Panel
+            title="Изменения сайта"
+            lead="Главная и акции. Сначала сохраните черновики в разделах, затем опубликуйте здесь."
+            headingId="publish-content"
+          >
+            {contentDeploy && (
+              <StatusBanner tone={syncTone(contentDeploy.sync_state)}>
+                Статус: {humanSync(contentDeploy.sync_state)}
+              </StatusBanner>
+            )}
+            <p className="sites-meta">
+              Черновик главной:{' '}
+              {homeV2 ? `#${homeV2.number}` : 'нет — сохраните на странице '}
+              {!homeV2 && <Link href="/home">Главная</Link>}
+              {homeV2 && (
+                <>
+                  {' '}
+                  · акций в бандле: {promotionRevisions.length}
+                </>
+              )}
+            </p>
+            <ActionRow>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={!homeV2 || busy !== null}
+                onClick={() => void publishContent()}
+              >
+                {busy === 'content'
+                  ? 'Публикация…'
+                  : homeV2
+                    ? 'Опубликовать главную и акции'
+                    : 'Сначала сохраните главную'}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy !== null}
+                onClick={() => void refresh()}
+              >
+                Обновить статус
+              </button>
+              {needsPoll && (
+                <span className="sites-meta">Идёт доставка…</span>
+              )}
+            </ActionRow>
+            <ReleaseList
+              releases={contentReleases}
+              busy={busy}
+              onRetry={(r) => void retry('content', r)}
+              onRollback={(r) => void rollback('content', r)}
+            />
+            <details className="sites-support">
+              <summary>Для поддержки</summary>
+              <p className="sites-meta">
+                Основной путь публикует текущий черновик главной (с медиа) и
+                акции. Старый путь — только legacy-главная без v2-медиа.
+              </p>
+              <ActionRow>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={!legacyHome || busy !== null}
+                  onClick={() => void publishLegacyHome()}
+                >
+                  {legacyHome
+                    ? `Legacy: только главная #${legacyHome.number}`
+                    : 'Нет legacy-черновика'}
+                </button>
+              </ActionRow>
+              {contentDeploy?.desired && (
+                <p className="sites-meta">
+                  desired <code>{contentDeploy.desired.id}</code>
+                  <br />
+                  checksum{' '}
+                  <code>{contentDeploy.desired.manifest_checksum}</code>
+                </p>
+              )}
+            </details>
+          </Panel>
+
+          <Panel
+            title="Каталог"
+            lead="Товары и категории. Публичный cutover каталога — отдельный этап."
+            headingId="publish-catalog"
+          >
+            {catalogDeploy && (
+              <StatusBanner tone={syncTone(catalogDeploy.sync_state)}>
+                Статус: {humanSync(catalogDeploy.sync_state)}
+              </StatusBanner>
+            )}
+            <ActionRow>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy !== null}
+                onClick={() => void publishCatalog()}
+              >
+                {busy === 'catalog'
+                  ? 'Публикация…'
+                  : 'Опубликовать каталог'}
+              </button>
+              <Link className="btn" href="/catalog/products">
+                К товарам
+              </Link>
+            </ActionRow>
+            <ReleaseList
+              releases={catalogReleases}
+              busy={busy}
+              onRetry={(r) => void retry('catalog', r)}
+              onRollback={(r) => void rollback('catalog', r)}
+            />
+          </Panel>
+        </>
+      )}
+    </div>
+  )
+}
+
+function ReleaseList({
+  releases,
+  busy,
+  onRetry,
+  onRollback,
+}: {
+  releases: ReleaseRow[]
+  busy: ActionBusy
+  onRetry: (release: ReleaseRow) => void
+  onRollback: (release: ReleaseRow) => void
+}) {
+  if (releases.length === 0) {
+    return (
+      <StatusBanner tone="info">Публикаций ещё не было.</StatusBanner>
+    )
+  }
+  return (
+    <ul className="sites-list">
+      {releases.map((release) => (
+        <li key={release.id} className="sites-list__item">
+          <div>
+            <strong>#{release.number}</strong>{' '}
+            {humanStatus(release.status)}
+            {release.rollback_of_id && (
+              <span className="muted"> · откат</span>
+            )}
+          </div>
+          <div className="sites-meta" style={{ marginTop: 4 }}>
+            {new Date(release.created_at).toLocaleString('ru-RU')}
+            {release.items && release.items.length > 1 && (
+              <> · {release.items.length} записей</>
+            )}
+          </div>
+          <details className="sites-support">
+            <summary>Для поддержки</summary>
+            <code>{release.id}</code>
+            <br />
+            {release.manifest_checksum}
+          </details>
+          <ActionRow>
+            {(release.status === 'failed' ||
+              release.status === 'unknown') && (
+              <button
+                type="button"
+                className="btn"
+                disabled={busy !== null}
+                onClick={() => onRetry(release)}
+              >
+                {busy === 'retry' ? 'Повтор…' : 'Повторить'}
+              </button>
+            )}
+            {release.status === 'succeeded' && (
+              <button
+                type="button"
+                className="btn"
+                disabled={busy !== null}
+                onClick={() => onRollback(release)}
+              >
+                {busy === 'rollback' ? 'Откат…' : 'Откатить'}
+              </button>
+            )}
+          </ActionRow>
+        </li>
+      ))}
+    </ul>
+  )
+}

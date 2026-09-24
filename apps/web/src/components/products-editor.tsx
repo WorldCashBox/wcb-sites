@@ -1,6 +1,7 @@
 'use client'
 
 import { FormEvent, useEffect, useMemo, useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { ApiError, apiFetch } from '@/lib/api'
 import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
 import { MediaPicker, type MediaRef } from '@/components/media-picker'
@@ -37,13 +38,19 @@ function emptyProduct(): ProductPayload {
 }
 
 export function ProductsEditor() {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const selectedParam = searchParams.get('id')
+
   const [entries, setEntries] = useState<Entry[]>([])
   const [entry, setEntry] = useState<Entry | null>(null)
   const [form, setForm] = useState<ProductPayload>(emptyProduct())
   const [filter, setFilter] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
-  const [tone, setTone] = useState<'info' | 'success' | 'warning' | 'error'>('info')
+  const [tone, setTone] = useState<'info' | 'success' | 'warning' | 'error'>(
+    'info',
+  )
 
   const filtered = useMemo(() => {
     const q = filter.trim().toLowerCase()
@@ -58,17 +65,33 @@ export function ProductsEditor() {
     })
   }, [entries, filter])
 
+  function selectInUrl(productId: string | null) {
+    const params = new URLSearchParams(searchParams.toString())
+    if (productId) params.set('id', productId)
+    else params.delete('id')
+    const qs = params.toString()
+    router.replace(qs ? `/catalog/products?${qs}` : '/catalog/products')
+  }
+
   async function load(selectId?: string) {
-    const loaded = await apiFetch<Entry[]>('/api/v1/sites/worldcashbox/products')
+    const loaded = await apiFetch<Entry[]>(
+      '/api/v1/sites/worldcashbox/products',
+    )
     setEntries(loaded)
-    if (selectId) {
+    const want = selectId || selectedParam || undefined
+    if (want) {
       const selected = loaded.find(
-        (item) => item.current_revision?.payload.id === selectId,
+        (item) => item.current_revision?.payload.id === want,
       )
       if (selected?.current_revision) {
         setEntry(selected)
         setForm(structuredClone(selected.current_revision.payload))
+        return
       }
+    }
+    if (!want && loaded[0]?.current_revision) {
+      setEntry(loaded[0])
+      setForm(structuredClone(loaded[0].current_revision.payload))
     }
   }
 
@@ -77,19 +100,35 @@ export function ProductsEditor() {
       setTone('error')
       setMessage(error.body?.error?.message || error.message)
     })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    if (!selectedParam || entries.length === 0) return
+    const selected = entries.find(
+      (item) => item.current_revision?.payload.id === selectedParam,
+    )
+    if (selected?.current_revision && selected.id !== entry?.id) {
+      setEntry(selected)
+      setForm(structuredClone(selected.current_revision.payload))
+      setMessage('')
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedParam, entries])
 
   function select(item: Entry) {
     if (!item.current_revision) return
     setEntry(item)
     setForm(structuredClone(item.current_revision.payload))
+    selectInUrl(item.current_revision.payload.id)
     setMessage('')
   }
 
   function createDraft() {
     setEntry(null)
     setForm(emptyProduct())
-    setMessage('Новый товар. id фиксируется после первого сохранения.')
+    selectInUrl(null)
+    setMessage('Новый товар. Код (id) фиксируется после первого сохранения.')
     setTone('info')
   }
 
@@ -110,8 +149,11 @@ export function ProductsEditor() {
         }),
       })
       await load(form.id)
+      selectInUrl(form.id)
       setTone('success')
-      setMessage(`Товар сохранён как revision #${revision.number}.`)
+      setMessage(
+        `Товар сохранён (черновик #${revision.number}). Опубликуйте каталог, чтобы увидеть на сайте.`,
+      )
     } catch (error) {
       const err = error as Error & { body?: ApiError; status?: number }
       if (err.status === 409 && entry) {
@@ -124,7 +166,9 @@ export function ProductsEditor() {
             setForm(structuredClone(fresh.current_revision.payload))
           }
           setTone('warning')
-          setMessage('Конфликт revision — загружена актуальная версия.')
+          setMessage(
+            'Конфликт: загружена актуальная версия. Проверьте и сохраните снова.',
+          )
         } catch {
           setTone('error')
           setMessage(err.body?.error?.message || err.message)
@@ -140,6 +184,7 @@ export function ProductsEditor() {
 
   async function archive() {
     if (!entry?.current_revision || busy) return
+    if (!window.confirm(`Архивировать товар «${form.name || form.id}»?`)) return
     setBusy(true)
     try {
       await apiFetch(`/api/v1/sites/worldcashbox/products/${form.id}/archive`, {
@@ -150,6 +195,7 @@ export function ProductsEditor() {
       })
       setEntry(null)
       setForm(emptyProduct())
+      selectInUrl(null)
       await load()
       setTone('success')
       setMessage('Товар архивирован.')
@@ -165,7 +211,7 @@ export function ProductsEditor() {
   return (
     <Panel
       title="Товары"
-      lead={`Всего: ${entries.length}. Публичный cutover — Slice 08.`}
+      lead={`Всего: ${entries.length}. Сохранение — черновик; на сайт — через Публикацию.`}
       headingId="products-heading"
     >
       {message ? <StatusBanner tone={tone}>{message}</StatusBanner> : null}
@@ -174,7 +220,7 @@ export function ProductsEditor() {
           className="input"
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
-          placeholder="Фильтр по id/названию"
+          placeholder="Поиск по коду или названию"
         />
         <button type="button" className="btn" onClick={createDraft}>
           Новый товар
@@ -189,35 +235,37 @@ export function ProductsEditor() {
               className={`sites-picker__item${entry?.id === item.id ? ' is-active' : ''}`}
               onClick={() => select(item)}
             >
-              <strong>{item.current_revision?.payload.id}</strong>
+              <strong>{item.current_revision?.payload.name || 'Без названия'}</strong>
               <div className="sites-picker__meta">
-                {item.current_revision?.payload.name}
+                {item.current_revision?.payload.id}
               </div>
             </button>
           ))}
         </div>
         <form onSubmit={save}>
           <Field
-            label="id"
+            label="Код (id)"
             value={form.id}
-            onChange={(value) => setForm((current) => ({ ...current, id: value }))}
+            onChange={(value) =>
+              setForm((current) => ({ ...current, id: value }))
+            }
           />
           <Field
-            label="name"
+            label="Название"
             value={form.name}
             onChange={(value) =>
               setForm((current) => ({ ...current, name: value }))
             }
           />
           <Field
-            label="category"
+            label="Категория"
             value={form.category}
             onChange={(value) =>
               setForm((current) => ({ ...current, category: value }))
             }
           />
           <Field
-            label="subcategory"
+            label="Подкатегория"
             value={form.subcategory || ''}
             onChange={(value) =>
               setForm((current) => ({
@@ -227,7 +275,7 @@ export function ProductsEditor() {
             }
           />
           <Field
-            label="description"
+            label="Описание"
             value={form.description}
             onChange={(value) =>
               setForm((current) => ({ ...current, description: value }))
@@ -235,7 +283,7 @@ export function ProductsEditor() {
             multiline
           />
           <Field
-            label="features (по строке)"
+            label="Особенности (по строке)"
             value={(form.features || []).join('\n')}
             onChange={(value) =>
               setForm((current) => ({
@@ -249,7 +297,7 @@ export function ProductsEditor() {
             multiline
           />
           <MediaPicker
-            label="gallery[0]"
+            label="Главное фото"
             value={form.gallery?.[0] || null}
             onChange={(media) =>
               setForm((current) => ({
@@ -260,16 +308,16 @@ export function ProductsEditor() {
           />
           <ActionRow>
             <button type="submit" className="btn btn-primary" disabled={busy}>
-              Сохранить revision
+              Сохранить черновик
             </button>
             {entry ? (
               <button
                 type="button"
                 className="btn btn-danger"
                 disabled={busy}
-                onClick={archive}
+                onClick={() => void archive()}
               >
-                Архив
+                В архив
               </button>
             ) : null}
           </ActionRow>

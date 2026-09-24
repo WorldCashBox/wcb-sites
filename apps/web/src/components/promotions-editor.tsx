@@ -46,10 +46,14 @@ export function PromotionsEditor() {
   const [form, setForm] = useState<PromotionPayload>(emptyPromotion(1))
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
-  const [tone, setTone] = useState<'info' | 'success' | 'warning' | 'error'>('info')
+  const [tone, setTone] = useState<'info' | 'success' | 'warning' | 'error'>(
+    'info',
+  )
 
   async function load(selectId?: number) {
-    const loaded = await apiFetch<Entry[]>('/api/v1/sites/worldcashbox/promotions')
+    const loaded = await apiFetch<Entry[]>(
+      '/api/v1/sites/worldcashbox/promotions',
+    )
     setEntries(loaded)
     if (selectId !== undefined) {
       const selected = loaded.find(
@@ -59,6 +63,9 @@ export function PromotionsEditor() {
         setEntry(selected)
         setForm(structuredClone(selected.current_revision.payload))
       }
+    } else if (loaded[0]?.current_revision && !entry) {
+      setEntry(loaded[0])
+      setForm(structuredClone(loaded[0].current_revision.payload))
     }
   }
 
@@ -67,6 +74,7 @@ export function PromotionsEditor() {
       setTone('error')
       setMessage(error.body?.error?.message || error.message)
     })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   function select(item: Entry) {
@@ -77,10 +85,13 @@ export function PromotionsEditor() {
   }
 
   function createDraft() {
-    const maxId = Math.max(0, ...entries.map((item) => item.current_revision?.payload.id || 0))
+    const maxId = Math.max(
+      0,
+      ...entries.map((item) => item.current_revision?.payload.id || 0),
+    )
     setEntry(null)
     setForm(emptyPromotion(maxId + 1))
-    setMessage('Новая акция. ID становится стабильным после первого сохранения.')
+    setMessage('Новая акция. Номер фиксируется после первого сохранения.')
     setTone('info')
   }
 
@@ -109,7 +120,9 @@ export function PromotionsEditor() {
       })
       await load(form.id)
       setTone('success')
-      setMessage(`Акция сохранена как revision #${revision.number}.`)
+      setMessage(
+        `Акция сохранена (черновик #${revision.number}). Опубликуйте через «Публикация».`,
+      )
     } catch (error) {
       const err = error as Error & { body?: ApiError; status?: number }
       if (err.status === 409 && entry) {
@@ -121,10 +134,14 @@ export function PromotionsEditor() {
           setEntry(fresh)
           setForm(local)
           setTone('warning')
-          setMessage('Конфликт revision: серверная база обновлена, локальная форма сохранена. Проверьте и сохраните снова.')
+          setMessage(
+            'Конфликт: серверная база обновлена, локальная форма сохранена. Проверьте и сохраните снова.',
+          )
         } catch {
           setTone('error')
-          setMessage('Конфликт revision; не удалось загрузить новую серверную базу.')
+          setMessage(
+            'Конфликт версий; не удалось загрузить актуальную базу.',
+          )
         }
       } else {
         setTone('error')
@@ -137,13 +154,18 @@ export function PromotionsEditor() {
 
   async function archive() {
     if (!entry?.current_revision || busy) return
-    if (!window.confirm(`Архивировать promotion:${form.id}?`)) return
+    if (!window.confirm(`Архивировать акцию «${form.title}»?`)) return
     setBusy(true)
     try {
-      await apiFetch(`/api/v1/sites/worldcashbox/promotions/${form.id}/archive`, {
-        method: 'POST',
-        body: JSON.stringify({ expected_revision_id: entry.current_revision.id }),
-      })
+      await apiFetch(
+        `/api/v1/sites/worldcashbox/promotions/${form.id}/archive`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            expected_revision_id: entry.current_revision.id,
+          }),
+        },
+      )
       setEntry(null)
       setForm(emptyPromotion(1))
       await load()
@@ -159,14 +181,24 @@ export function PromotionsEditor() {
   }
 
   return (
-    <Panel title="Акции" headingId="promotions-heading">
-      <ActionRow>
+    <Panel
+      title="Акции"
+      lead="Карточки акций. Сохранение — черновик; на сайт — через Публикацию."
+      headingId="promotions-heading"
+    >
+      <div className="sites-toolbar">
         <button type="button" className="btn" onClick={createDraft}>
           Новая акция
         </button>
-      </ActionRow>
-      {entries.length > 0 && (
+      </div>
+      {message && <StatusBanner tone={tone}>{message}</StatusBanner>}
+      <div className="sites-split">
         <div className="sites-picker">
+          {entries.length === 0 && (
+            <p className="empty-hint" style={{ padding: '0.75rem' }}>
+              Акций пока нет
+            </p>
+          )}
           {entries.map((item) => (
             <button
               key={item.id}
@@ -174,85 +206,96 @@ export function PromotionsEditor() {
               className={`sites-picker__item${entry?.id === item.id ? ' is-active' : ''}`}
               onClick={() => select(item)}
             >
-              #{item.current_revision?.payload.id} ·{' '}
-              {item.current_revision?.payload.title}
+              <strong>
+                {item.current_revision?.payload.title || 'Без названия'}
+              </strong>
+              <div className="sites-picker__meta">
+                #{item.current_revision?.payload.id}
+              </div>
             </button>
           ))}
         </div>
-      )}
-      {message && <StatusBanner tone={tone}>{message}</StatusBanner>}
-      <form onSubmit={save}>
-        <Field
-          label="id (legacy, stable)"
-          value={String(form.id)}
-          onChange={(value) => !entry && setField('id', value)}
-        />
-        <Field
-          label="title"
-          value={form.title}
-          onChange={(value) => setField('title', value)}
-        />
-        <Field
-          label="description"
-          value={form.description}
-          onChange={(value) => setField('description', value)}
-          multiline
-        />
-        <Field
-          label="date (ISO 8601)"
-          value={form.date}
-          onChange={(value) => setField('date', value)}
-        />
-        <Field
-          label="validUntil (ISO 8601)"
-          value={form.validUntil}
-          onChange={(value) => setField('validUntil', value)}
-        />
-        <Field
-          label="badge"
-          value={form.badge}
-          onChange={(value) => setField('badge', value)}
-        />
-        <Field
-          label="image (legacy path, preserved)"
-          value={form.image}
-          onChange={(value) => setField('image', value)}
-        />
-        <Field
-          label="productName"
-          value={form.productName}
-          onChange={(value) => setField('productName', value)}
-        />
-        <Field
-          label="order"
-          value={String(form.order)}
-          onChange={(value) => setField('order', value)}
-        />
-        <MediaPicker
-          label="media"
-          value={form.media}
-          onChange={(media) => setForm((current) => ({ ...current, media }))}
-        />
-        <ActionRow>
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={busy || !form.media}
-          >
-            {busy ? 'Сохранение…' : 'Сохранить revision акции'}
-          </button>
-          {entry && (
+        <form onSubmit={save}>
+          <Field
+            label="Номер"
+            value={String(form.id)}
+            onChange={(value) => !entry && setField('id', value)}
+          />
+          <Field
+            label="Заголовок"
+            value={form.title}
+            onChange={(value) => setField('title', value)}
+          />
+          <Field
+            label="Описание"
+            value={form.description}
+            onChange={(value) => setField('description', value)}
+            multiline
+          />
+          <Field
+            label="Дата начала (ISO)"
+            value={form.date}
+            onChange={(value) => setField('date', value)}
+          />
+          <Field
+            label="Действует до (ISO)"
+            value={form.validUntil}
+            onChange={(value) => setField('validUntil', value)}
+          />
+          <Field
+            label="Бейдж"
+            value={form.badge}
+            onChange={(value) => setField('badge', value)}
+          />
+          <Field
+            label="Связанный товар"
+            value={form.productName}
+            onChange={(value) => setField('productName', value)}
+          />
+          <Field
+            label="Порядок"
+            value={String(form.order)}
+            onChange={(value) => setField('order', value)}
+          />
+          <details className="sites-support">
+            <summary>Legacy-путь изображения</summary>
+            <Field
+              label="Путь (старый формат)"
+              value={form.image}
+              onChange={(value) => setField('image', value)}
+            />
+          </details>
+          <MediaPicker
+            label="Изображение"
+            value={form.media}
+            onChange={(media) =>
+              setForm((current) => ({ ...current, media }))
+            }
+          />
+          <ActionRow>
             <button
-              type="button"
-              className="btn btn-danger"
-              disabled={busy}
-              onClick={() => void archive()}
+              type="submit"
+              className="btn btn-primary"
+              disabled={busy || !form.media}
             >
-              Архивировать
+              {busy ? 'Сохранение…' : 'Сохранить черновик'}
             </button>
+            {entry && (
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busy}
+                onClick={() => void archive()}
+              >
+                В архив
+              </button>
+            )}
+          </ActionRow>
+          {!form.media && (
+            <p className="sites-meta">Чтобы сохранить, выберите изображение.</p>
           )}
-        </ActionRow>
-      </form>
+        </form>
+      </div>
     </Panel>
   )
 }

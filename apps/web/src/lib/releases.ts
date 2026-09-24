@@ -44,37 +44,50 @@ export type DeploymentState = {
 export const RELEASE_POLL_MS = 4000
 export const ACTIVE_RELEASE_STATUSES = new Set(['queued', 'delivering'])
 
-export function statusLabel(status: string): string {
+/** Human-facing status for editors */
+export function humanStatus(status: string): string {
   switch (status) {
     case 'queued':
-      return 'queued — в очереди'
+      return 'В очереди'
     case 'delivering':
-      return 'delivering — доставка'
+      return 'Отправляется'
     case 'succeeded':
-      return 'succeeded — подтверждён'
+      return 'На сайте'
     case 'failed':
-      return 'failed — ошибка'
+      return 'Ошибка'
     case 'unknown':
-      return 'unknown — нужен reconcile'
+      return 'Нужна проверка'
     default:
       return status
   }
 }
 
-export function syncLabel(syncState: string): string {
+export function humanSync(syncState: string): string {
   switch (syncState) {
     case 'in_sync':
-      return 'in_sync — desired совпадает с observed'
+      return 'актуально'
     case 'pending':
-      return 'pending — доставка ещё не подтверждена'
+      return 'отправка…'
     case 'drift':
-      return 'drift — desired и observed расходятся'
+      return 'есть расхождение'
     default:
       return syncState
   }
 }
 
-export function syncTone(syncState: string): 'info' | 'success' | 'warning' | 'error' {
+/** @deprecated prefer humanStatus */
+export function statusLabel(status: string): string {
+  return humanStatus(status)
+}
+
+/** @deprecated prefer humanSync */
+export function syncLabel(syncState: string): string {
+  return humanSync(syncState)
+}
+
+export function syncTone(
+  syncState: string,
+): 'info' | 'success' | 'warning' | 'error' {
   if (syncState === 'in_sync') return 'success'
   if (syncState === 'drift') return 'error'
   return 'warning'
