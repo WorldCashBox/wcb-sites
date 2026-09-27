@@ -14,6 +14,7 @@ import {
   IconCatalog,
   IconCategories,
   IconHome,
+  IconIntegrations,
   IconMedia,
   IconOffice,
   IconOverview,
@@ -99,6 +100,13 @@ const NAV: NavDef[] = [
     match: (path) => path.startsWith('/settings'),
   },
   {
+    id: 'integrations',
+    suffix: '/integrations',
+    label: 'Интеграции',
+    icon: IconIntegrations,
+    match: (path) => path.startsWith('/integrations'),
+  },
+  {
     id: 'publish',
     suffix: '/publish',
     label: 'Публикация',
@@ -156,6 +164,11 @@ const TITLES: Array<{
     match: (path) => path.startsWith('/settings'),
     title: 'Настройки сайта',
     lead: 'Контакты, бренд и адрес на публичном сайте',
+  },
+  {
+    match: (path) => path.startsWith('/integrations'),
+    title: 'Интеграции',
+    lead: 'Связи с Content Hub и другими сервисами',
   },
   {
     match: (path) => path.startsWith('/publish'),

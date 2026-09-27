@@ -204,6 +204,29 @@ class AuditRepository:
         )
         return list(self.db.scalars(stmt).all())
 
+    def latest_for_site_action(
+        self,
+        org_id: str,
+        site_id: uuid.UUID,
+        *,
+        action: str,
+        actor_sub: str,
+        result: str = "success",
+    ) -> AuditEvent | None:
+        stmt = (
+            select(AuditEvent)
+            .where(
+                AuditEvent.org_id == org_id,
+                AuditEvent.site_id == site_id,
+                AuditEvent.action == action,
+                AuditEvent.actor_sub == actor_sub,
+                AuditEvent.result == result,
+            )
+            .order_by(AuditEvent.created_at.desc())
+            .limit(1)
+        )
+        return self.db.scalars(stmt).first()
+
 
 class ReleaseRepository:
     def __init__(self, db: Session) -> None:

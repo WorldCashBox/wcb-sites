@@ -219,6 +219,14 @@ class ArchiveArticleRequest(BaseModel):
     expected_revision_id: uuid.UUID | None = None
 
 
+class HubIntegrationOut(BaseModel):
+    status: str
+    site_key: str
+    hub_url: str
+    deep_link: str
+    last_success_at: datetime | None = None
+
+
 class DesiredReleaseOut(BaseModel):
     id: uuid.UUID
     number: int

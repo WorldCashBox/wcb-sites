@@ -210,3 +210,30 @@ export function IconOffice(props: IconProps = {}) {
     </svg>
   )
 }
+
+export function IconIntegrations(props: IconProps = {}) {
+  return (
+    <svg {...stroke(props)}>
+      <path
+        d="M9.5 14.5 14.5 9.5"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+      <path
+        d="M11 7.5 13.2 5.3a3.1 3.1 0 0 1 4.4 4.4L15.5 12"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M13 16.5 10.8 18.7a3.1 3.1 0 0 1-4.4-4.4L8.5 12"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}

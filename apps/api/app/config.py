@@ -72,6 +72,7 @@ class Settings(BaseSettings):
     article_sync_secret: str = ""
     article_sync_org_id: str = "wcb"
     article_sync_site_key: str = "worldcashbox"
+    hub_public_url: str = "https://hub.worldcashbox.ru"
 
     media_s3_endpoint_url: str = ""
     media_s3_region: str = ""

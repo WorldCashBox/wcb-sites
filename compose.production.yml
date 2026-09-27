@@ -33,6 +33,7 @@ x-api-environment: &api-environment
   ARTICLE_SYNC_SECRET: ${ARTICLE_SYNC_SECRET:-}
   ARTICLE_SYNC_ORG_ID: ${ARTICLE_SYNC_ORG_ID:-wcb}
   ARTICLE_SYNC_SITE_KEY: ${ARTICLE_SYNC_SITE_KEY:-worldcashbox}
+  HUB_PUBLIC_URL: ${HUB_PUBLIC_URL:-https://hub.worldcashbox.ru}
 
 services:
   postgres:
@@ -138,6 +139,7 @@ services:
       dockerfile: Dockerfile
       args:
         NEXT_PUBLIC_OFFICE_URL: ${OFFICE_JWT_ISSUER:-https://office.worldcashbox.ru}
+        NEXT_PUBLIC_HUB_URL: ${HUB_PUBLIC_URL:-https://hub.worldcashbox.ru}
     image: wcb-sites-web:${SITES_IMAGE_TAG:-local}
     restart: unless-stopped
     environment:

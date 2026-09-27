@@ -10,6 +10,7 @@ import {
   syncTone,
 } from '@/lib/releases'
 import { useActiveSite } from '@/components/ActiveSite'
+import { HubIntegrationPanel } from '@/components/HubIntegrationPanel'
 import { siteApiPath, siteAppPath } from '@/lib/site'
 
 type OverviewState = {
@@ -149,6 +150,8 @@ export default function OverviewPage() {
                 </Link>
               </ActionRow>
             </Panel>
+
+            <HubIntegrationPanel headingId="overview-hub" compact />
           </div>
 
           <Panel title="Быстрые действия" headingId="overview-actions">
@@ -161,6 +164,12 @@ export default function OverviewPage() {
               </Link>
               <Link className="btn" href={siteAppPath(siteKey, '/settings')}>
                 Настройки
+              </Link>
+              <Link
+                className="btn"
+                href={siteAppPath(siteKey, '/integrations')}
+              >
+                Интеграции
               </Link>
             </ActionRow>
             <p className="sites-meta" style={{ marginTop: 12 }}>

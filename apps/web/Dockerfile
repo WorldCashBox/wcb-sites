@@ -13,6 +13,8 @@ ENV NEXT_TELEMETRY_DISABLED=1 \
     NEXT_PUBLIC_SITES_ALLOW_DEV_TOKEN=0
 ARG NEXT_PUBLIC_OFFICE_URL=https://office.worldcashbox.ru
 ENV NEXT_PUBLIC_OFFICE_URL=${NEXT_PUBLIC_OFFICE_URL}
+ARG NEXT_PUBLIC_HUB_URL=https://hub.worldcashbox.ru
+ENV NEXT_PUBLIC_HUB_URL=${NEXT_PUBLIC_HUB_URL}
 
 COPY --from=dependencies /app/node_modules ./node_modules
 COPY . .

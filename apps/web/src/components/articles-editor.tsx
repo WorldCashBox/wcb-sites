@@ -69,6 +69,14 @@ const SECTION_TYPES: Array<{ value: ArticleSection['type']; label: string }> = [
   { value: 'image', label: 'Изображение' },
 ]
 
+const HUB_URL = (
+  process.env.NEXT_PUBLIC_HUB_URL || 'https://hub.worldcashbox.ru'
+).replace(/\/$/, '')
+
+function hubPostUrl(slug: string): string {
+  return \/posts?slug=\
+}
+
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10)
 }

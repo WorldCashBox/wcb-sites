@@ -42,7 +42,7 @@ from app.repositories import (
     RevisionRepository,
     SiteRepository,
 )
-from app.security import validate_payload
+from app.security import MACHINE_ARTICLE_SUB, validate_payload
 from app.services.product_normalize import normalize_product_payload_for_schema
 from app.services.release_worker import count_outbox_generations
 
@@ -1518,6 +1518,35 @@ class SitesService:
     def list_audit(self, org_id: str, site_key: str, *, limit: int = 50):
         site = self._require_site(org_id, site_key)
         return self.audit.list_for_site(org_id, site.id, limit=limit)
+
+    def get_hub_integration(self, org_id: str, site_key: str) -> dict[str, Any]:
+        site = self._require_site(org_id, site_key)
+        hub_url = self.settings.hub_public_url.strip().rstrip("/") or "https://hub.worldcashbox.ru"
+        deep_link = f"{hub_url}/posts"
+        secret_ok = len(self.settings.article_sync_secret.strip()) >= 32
+        scope_ok = (
+            self.settings.article_sync_org_id.strip() == org_id
+            and self.settings.article_sync_site_key.strip() == site_key
+        )
+        status = "connected" if secret_ok and scope_ok else "not_configured"
+        last_success_at = None
+        if status == "connected":
+            event = self.audit.latest_for_site_action(
+                org_id,
+                site.id,
+                action="article.upsert",
+                actor_sub=MACHINE_ARTICLE_SUB,
+                result="success",
+            )
+            if event is not None:
+                last_success_at = event.created_at
+        return {
+            "status": status,
+            "site_key": site_key,
+            "hub_url": hub_url,
+            "deep_link": deep_link,
+            "last_success_at": last_success_at,
+        }
 
     def list_releases(
         self, org_id: str, site_key: str, *, stream: str = RELEASE_STREAM_CONTENT, limit: int = 50

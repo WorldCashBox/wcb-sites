@@ -56,6 +56,7 @@ from app.schemas import (
     BulkUpsertProductsRequest,
     SbisSyncRequest,
     SiteOut,
+    HubIntegrationOut,
     CreateMediaUploadRequest,
     MediaAssetOut,
     MediaUploadIntentOut,
@@ -697,6 +698,22 @@ def list_articles(
     try:
         site, content_type, rows = service.list_articles(principal.org_id, site_key)
         return [_entry_out(site, content_type, entry, head) for entry, head in rows]
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+
+
+@router.get("/sites/{site_key}/integrations/hub", response_model=HubIntegrationOut)
+def get_hub_integration(
+    site_key: str,
+    principal: Principal = Depends(require_read),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        return HubIntegrationOut(**service.get_hub_integration(principal.org_id, site_key))
     except ServiceError as exc:
         return _error_response(
             status_code=exc.status_code, code=exc.code, message=exc.message,
