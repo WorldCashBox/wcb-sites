@@ -1193,8 +1193,51 @@ def create_page_home_preview(
     return _deliver_preview(preview, client, settings)
 
 
+@router.post(
+    "/sites/{site_key}/articles/{slug}/previews",
+    response_model=PreviewOut,
+)
+def create_article_preview(
+    site_key: str,
+    slug: str,
+    body: CreatePreviewRequest,
+    principal: Principal = Depends(require_edit),
+    service: SitesService = Depends(sites_service),
+    client: PreviewDeliveryClient = Depends(preview_delivery_client),
+    settings: Settings = Depends(settings_dep),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        renderer_build = client.renderer_build()
+        preview = service.create_article_preview(
+            org_id=principal.org_id,
+            site_key=site_key,
+            slug=slug,
+            actor_sub=principal.sub,
+            revision_id=body.revision_id,
+            renderer_build=renderer_build,
+            request_id=request_id,
+        )
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code,
+            code=exc.code,
+            message=exc.message,
+            request_id=request_id,
+            details=exc.details,
+        )
+    except PreviewDeliveryError as exc:
+        return _error_response(
+            status_code=503,
+            code=exc.code,
+            message=exc.message,
+            request_id=request_id,
+        )
+    return _deliver_preview(preview, client, settings)
+
+
 @router.post("/sites/{site_key}/previews/{preview_id}/deliver", response_model=PreviewOut)
-def retry_page_home_preview(
+def retry_preview_delivery(
     site_key: str, preview_id: uuid.UUID,
     principal: Principal = Depends(require_edit),
     service: SitesService = Depends(sites_service),
@@ -1203,7 +1246,7 @@ def retry_page_home_preview(
     request_id: str = Depends(request_id_dep),
 ):
     try:
-        preview = service.get_page_home_preview(
+        preview = service.get_preview(
             org_id=principal.org_id, site_key=site_key, preview_id=preview_id,
         )
     except ServiceError as exc:

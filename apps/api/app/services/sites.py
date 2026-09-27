@@ -1136,7 +1136,79 @@ class SitesService:
         public_payload = self._home_v2_preview_payload(
             org_id, site.id, revision.payload,
         )
+        return self._persist_preview_snapshot(
+            org_id=org_id,
+            site=site,
+            entry=entry,
+            revision=revision,
+            actor_sub=actor_sub,
+            request_id=request_id,
+            renderer_build=renderer_build,
+            renderer_contract=RENDERER_CONTRACT_V2,
+            route="/",
+            public_payload=public_payload,
+        )
 
+    def create_article_preview(
+        self,
+        *,
+        org_id: str,
+        site_key: str,
+        slug: str,
+        actor_sub: str,
+        revision_id: uuid.UUID,
+        renderer_build: str,
+        request_id: str,
+    ) -> PreviewSnapshot:
+        if org_id != "wcb" or site_key != "worldcashbox":
+            raise ServiceError(404, "site_not_found", "Preview target not configured")
+        if not re.fullmatch(r"[0-9a-fA-F]{40}", renderer_build):
+            raise ServiceError(503, "preview_unavailable", "Site renderer is not configured")
+        if not isinstance(slug, str) or not ARTICLE_SLUG_RE.fullmatch(slug):
+            raise ServiceError(422, "article_slug_invalid", "Article slug is invalid")
+        site, content_type, entry, _head = self.get_article(org_id, site_key, slug)
+        revision = self.revisions.get_by_id(org_id, revision_id)
+        if revision is None or revision.entry_id != entry.id:
+            raise ServiceError(404, "revision_not_found", "Revision not found")
+        if payload_checksum(revision.payload) != revision.payload_checksum:
+            raise ServiceError(409, "revision_checksum_mismatch", "Revision integrity check failed")
+        if validate_payload(content_type.json_schema, revision.payload):
+            raise ServiceError(409, "revision_schema_mismatch", "Revision no longer matches schema")
+        payload_slug = revision.payload.get("slug")
+        if payload_slug != slug:
+            raise ServiceError(
+                422,
+                "article_slug_mismatch",
+                "Revision payload.slug must match the preview path slug",
+            )
+        public_payload = {"article": copy.deepcopy(revision.payload)}
+        return self._persist_preview_snapshot(
+            org_id=org_id,
+            site=site,
+            entry=entry,
+            revision=revision,
+            actor_sub=actor_sub,
+            request_id=request_id,
+            renderer_build=renderer_build,
+            renderer_contract=RENDERER_CONTRACT_BLOG,
+            route=f"/blog/{slug}",
+            public_payload=public_payload,
+        )
+
+    def _persist_preview_snapshot(
+        self,
+        *,
+        org_id: str,
+        site,
+        entry,
+        revision,
+        actor_sub: str,
+        request_id: str,
+        renderer_build: str,
+        renderer_contract: str,
+        route: str,
+        public_payload: dict[str, Any],
+    ) -> PreviewSnapshot:
         now = datetime.now(timezone.utc)
         preview_id = uuid.uuid4()
         expires_at = now + timedelta(minutes=10)
@@ -1147,10 +1219,10 @@ class SitesService:
         snapshot = {
             "preview_id": str(preview_id),
             "org_id": org_id,
-            "site_key": site_key,
+            "site_key": site.site_key,
             "environment": "preview",
-            "renderer_contract": RENDERER_CONTRACT_V2,
-            "route": "/",
+            "renderer_contract": renderer_contract,
+            "route": route,
             "revision_id": str(revision.id),
             "baseline": baseline,
             "baseline_checksum": payload_checksum(baseline),
@@ -1170,7 +1242,12 @@ class SitesService:
             org_id=org_id, site_id=site.id, actor_sub=actor_sub,
             action="preview.create", entity_type="preview_snapshot",
             entity_id=str(preview_id), result="success", request_id=request_id,
-            metadata={"revision_id": str(revision.id), "snapshot_checksum": preview.snapshot_checksum},
+            metadata={
+                "revision_id": str(revision.id),
+                "snapshot_checksum": preview.snapshot_checksum,
+                "renderer_contract": renderer_contract,
+                "route": route,
+            },
         )
         try:
             self.db.commit()
@@ -1180,18 +1257,14 @@ class SitesService:
             raise
         return preview
 
-    def get_page_home_preview(
+    def get_preview(
         self, *, org_id: str, site_key: str, preview_id: uuid.UUID,
     ) -> PreviewSnapshot:
-        site, _, entry = self._resolve_entry(
-            org_id, site_key, PAGE_HOME_CONTENT_TYPE, PAGE_HOME_V2_SCHEMA_VERSION,
-            PAGE_HOME_ENTRY_KEY, "page.home",
-        )
+        site = self._require_site(org_id, site_key)
         preview = self.db.scalar(select(PreviewSnapshot).where(
             PreviewSnapshot.id == preview_id,
             PreviewSnapshot.org_id == org_id,
             PreviewSnapshot.site_id == site.id,
-            PreviewSnapshot.entry_id == entry.id,
         ))
         if preview is None:
             raise ServiceError(404, "preview_not_found", "Preview not found")
@@ -1199,6 +1272,19 @@ class SitesService:
             raise ServiceError(410, "preview_expired", "Preview has expired")
         if payload_checksum(preview.snapshot) != preview.snapshot_checksum:
             raise ServiceError(409, "preview_checksum_mismatch", "Preview integrity check failed")
+        return preview
+
+    def get_page_home_preview(
+        self, *, org_id: str, site_key: str, preview_id: uuid.UUID,
+    ) -> PreviewSnapshot:
+        preview = self.get_preview(
+            org_id=org_id, site_key=site_key, preview_id=preview_id,
+        )
+        if preview.snapshot.get("renderer_contract") not in {
+            RENDERER_CONTRACT_V1,
+            RENDERER_CONTRACT_V2,
+        }:
+            raise ServiceError(404, "preview_not_found", "Preview not found")
         return preview
 
     def _home_v2_preview_payload(

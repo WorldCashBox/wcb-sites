@@ -13,6 +13,7 @@ import {
   StatusBanner,
 } from '@/components/ui'
 import { useEditorChrome } from '@/components/EditorChrome'
+import { createArticlePreview } from '@/lib/preview'
 
 type ArticleSection =
   | { type: 'p'; content: string }
@@ -240,6 +241,7 @@ export function ArticlesEditor() {
     'info',
   )
   const [savedFlash, setSavedFlash] = useState(false)
+  const [previewBusy, setPreviewBusy] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<
     Array<{ path: string; message: string }>
   >([])
@@ -366,17 +368,69 @@ export function ArticlesEditor() {
     }
   }
 
+  async function openPreview() {
+    if (previewBusy || busy) return
+    if (!form.slug.trim()) {
+      setTone('error')
+      setMessage('Сначала укажите slug и сохраните черновик.')
+      return
+    }
+    setPreviewBusy(true)
+    setMessage('')
+    try {
+      let revisionId = entry?.current_revision?.id || null
+      if (dirty || !revisionId) {
+        const ok = await saveDraft()
+        if (!ok) return
+        revisionId = null
+      }
+      const latest = await apiFetch<Entry>(
+        siteApiPath(siteKey, `/articles/${encodeURIComponent(form.slug)}`),
+      )
+      revisionId = latest.current_revision?.id || revisionId
+      if (!revisionId) {
+        throw new Error('Сначала сохраните черновик статьи.')
+      }
+      const preview = await createArticlePreview(
+        siteKey,
+        form.slug,
+        revisionId,
+      )
+      if (preview.delivery_status !== 'delivered' || !preview.preview_url) {
+        throw new Error(
+          preview.error_code === 'preview_delivery_unknown'
+            ? 'Сайт не подтвердил доставку предпросмотра. Повторите через минуту.'
+            : 'Не удалось доставить предпросмотр на сайт.',
+        )
+      }
+      window.open(preview.preview_url, '_blank', 'noopener,noreferrer')
+      setTone('success')
+      setMessage(
+        `Предпросмотр открыт (до ${new Date(preview.expires_at).toLocaleTimeString('ru-RU')}).`,
+      )
+    } catch (error) {
+      const err = error as Error & { body?: ApiError }
+      setTone('error')
+      setMessage(
+        err.body?.error?.message || err.message || 'Ошибка предпросмотра',
+      )
+    } finally {
+      setPreviewBusy(false)
+    }
+  }
+
   useEffect(() => {
     register({
       stream: 'blog',
       dirty,
       saved: savedFlash && !dirty,
-      busy,
+      busy: busy || previewBusy,
       onSave: () => saveDraft(),
+      onPreview: () => openPreview(),
     })
     return () => unregister()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dirty, savedFlash, busy, form, entry, siteKey])
+  }, [dirty, savedFlash, busy, previewBusy, form, entry, siteKey])
 
   function select(item: Entry) {
     if (!item.current_revision) return
@@ -467,6 +521,9 @@ export function ArticlesEditor() {
       lead={`Всего: ${entries.length}. Сохранение — черновик; на сайт — через «Опубликовать» (blog pin).`}
       headingId="articles-heading"
     >
+      {previewBusy ? (
+        <StatusBanner tone="info">Открываем предпросмотр…</StatusBanner>
+      ) : null}
       {message ? <StatusBanner tone={tone}>{message}</StatusBanner> : null}
       {fieldErrors.length > 0 ? (
         <StatusBanner tone="error">
@@ -817,14 +874,22 @@ export function ArticlesEditor() {
           </fieldset>
 
           <ActionRow>
-            <button type="submit" className="btn btn-primary" disabled={busy}>
+            <button type="submit" className="btn btn-primary" disabled={busy || previewBusy}>
               Сохранить черновик
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={busy || previewBusy || !form.slug.trim()}
+              onClick={() => void openPreview()}
+            >
+              {previewBusy ? 'Предпросмотр…' : 'Предпросмотр'}
             </button>
             {entry ? (
               <button
                 type="button"
                 className="btn btn-danger"
-                disabled={busy}
+                disabled={busy || previewBusy}
                 onClick={() => void archive()}
               >
                 В архив

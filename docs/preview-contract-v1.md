@@ -1,9 +1,9 @@
-# WorldCashbox hero preview wire contract v1
+# WorldCashbox preview wire contract v1 (+ blog)
 
-Status: production receiver is live; Sites editor wires `page.home@2` previews
-with resolved hero media URLs (`worldcashbox@2`). Legacy `@1` text-only
-snapshots remain readable by the site until expiry. This is not a publish or
-release contract.
+Status: production receiver is live for hero (`page.home@2` → `worldcashbox@2`)
+and article drafts (`article@1` → `worldcashbox-blog@1`). Legacy home `@1`
+text-only snapshots remain readable until expiry. This is not a publish or
+release contract and never moves public pins.
 
 ## Flow
 
@@ -11,14 +11,19 @@ release contract.
 2. Sites probes `GET /api/cms-preview/receive` at the fixed preview origin for
    the site's 40-hex renderer build. If unavailable, no snapshot is created.
 3. Sites stores a tenant-scoped snapshot with `preview_id`, `revision_id`,
-   `org_id=wcb`, `site_key=worldcashbox`, `environment=preview`, route `/`,
-   `renderer_contract=worldcashbox@2`, payload (hero text + resolved media
-   URLs), baseline, expiry and SHA-256 checksums. Baseline is
-   `{renderer_build, non_editorial_slots: "site-local-live"}`. The snapshot
-   row is never edited through the API.
+   `org_id=wcb`, `site_key=worldcashbox`, `environment=preview`, baseline,
+   expiry and SHA-256 checksums. Baseline is
+   `{renderer_build, non_editorial_slots: "site-local-live"}`. Contracts:
+   - home: `POST …/previews` → `renderer_contract=worldcashbox@2`, `route=/`,
+     payload `{ hero }` with resolved media URLs;
+   - article: `POST …/articles/{slug}/previews` →
+     `renderer_contract=worldcashbox-blog@1`, `route=/blog/{slug}`,
+     payload `{ article }` as `article@1` (URL strings as stored).
+   The snapshot row is never edited through the API. Retry delivery uses
+   `POST …/previews/{id}/deliver` for either contract.
 4. Sites POSTs canonical UTF-8 JSON to `/api/cms-preview/receive` with
    `X-WCB-Preview-Signature: sha256=<HMAC-SHA256(raw body)>`. The site checks
-   HMAC, audience, exact schema, both checksums, build, 16-KiB limit and
+   HMAC, audience, exact schema, both checksums, build, **256-KiB** limit and
    ten-minute expiry before atomically writing an immutable file outside Git.
    Same-ID/same-body retry returns replay acknowledgement; changed replay is
    rejected. Sites accepts success only with matching ID and payload checksum.

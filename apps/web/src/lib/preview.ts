@@ -10,6 +10,16 @@ export type PreviewOut = {
   error_code?: string | null
 }
 
+async function deliverPreviewIfNeeded(siteKey: string, created: PreviewOut) {
+  if (created.delivery_status === 'unknown') {
+    return apiFetch<PreviewOut>(
+      siteApiPath(siteKey, `/previews/${created.id}/deliver`),
+      { method: 'POST' },
+    )
+  }
+  return created
+}
+
 export async function createHomePreview(
   siteKey: string,
   revisionId: string,
@@ -21,11 +31,20 @@ export async function createHomePreview(
       body: JSON.stringify({ revision_id: revisionId }),
     },
   )
-  if (created.delivery_status === 'unknown') {
-    return apiFetch<PreviewOut>(
-      siteApiPath(siteKey, `/previews/${created.id}/deliver`),
-      { method: 'POST' },
-    )
-  }
-  return created
+  return deliverPreviewIfNeeded(siteKey, created)
+}
+
+export async function createArticlePreview(
+  siteKey: string,
+  slug: string,
+  revisionId: string,
+): Promise<PreviewOut> {
+  const created = await apiFetch<PreviewOut>(
+    siteApiPath(siteKey, `/articles/${encodeURIComponent(slug)}/previews`),
+    {
+      method: 'POST',
+      body: JSON.stringify({ revision_id: revisionId }),
+    },
+  )
+  return deliverPreviewIfNeeded(siteKey, created)
 }

@@ -136,3 +136,53 @@ def test_delivery_timeout_is_not_reported_as_success(client, db_session, seeded_
         assert response.json()["id"]
     finally:
         client.app.dependency_overrides.clear()
+
+
+def test_article_preview_delivers_blog_contract(client):
+    from tests.test_blog_stream import SAMPLE_ARTICLE
+
+    fake = FakeDelivery()
+    settings = get_settings().model_copy(update={
+        "preview_delivery_secret": "test-preview-delivery-secret-32-bytes-minimum",
+    })
+    client.app.dependency_overrides[preview_delivery_client] = lambda: fake
+    client.app.dependency_overrides[settings_dep] = lambda: settings
+    headers = auth_header(make_token(role="manager"))
+    site_key = "worldcashbox"
+    try:
+        upsert = client.post(
+            f"/api/v1/sites/{site_key}/articles/upsert",
+            headers=headers,
+            json={"article": SAMPLE_ARTICLE},
+        )
+        assert upsert.status_code == 200, upsert.text
+        revision_id = upsert.json()["revision_id"]
+        slug = SAMPLE_ARTICLE["slug"]
+
+        path = f"/api/v1/sites/{site_key}/articles/{slug}/previews"
+        created = client.post(
+            path,
+            headers=headers,
+            json={"revision_id": revision_id},
+        )
+        assert created.status_code == 200, created.text
+        result = created.json()
+        assert result["delivery_status"] == "delivered"
+        assert result["preview_url"].startswith(
+            f"https://worldcashbox.ru/cms-preview/{result['id']}#"
+        )
+        assert len(fake.seen) == 1
+        snapshot = fake.seen[0]
+        assert snapshot["renderer_contract"] == "worldcashbox-blog@1"
+        assert snapshot["route"] == f"/blog/{slug}"
+        assert snapshot["payload"]["article"]["slug"] == slug
+        assert snapshot["payload"]["article"]["title"] == SAMPLE_ARTICLE["title"]
+
+        retry = client.post(
+            f"/api/v1/sites/{site_key}/previews/{result['id']}/deliver",
+            headers=headers,
+        )
+        assert retry.status_code == 200
+        assert fake.seen[0] == fake.seen[1]
+    finally:
+        client.app.dependency_overrides.clear()
