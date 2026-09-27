@@ -1,8 +1,9 @@
 # WorldCashbox hero preview wire contract v1
 
-Status: implemented locally on feature branches, **not deployed**. The
-production homepage remains site-local. This contract covers only the saved
-`page.home@1` hero revision; it is not a publish or release contract.
+Status: production receiver is live; Sites editor wires `page.home@2` previews
+with resolved hero media URLs (`worldcashbox@2`). Legacy `@1` text-only
+snapshots remain readable by the site until expiry. This is not a publish or
+release contract.
 
 ## Flow
 
@@ -11,9 +12,10 @@ production homepage remains site-local. This contract covers only the saved
    the site's 40-hex renderer build. If unavailable, no snapshot is created.
 3. Sites stores a tenant-scoped snapshot with `preview_id`, `revision_id`,
    `org_id=wcb`, `site_key=worldcashbox`, `environment=preview`, route `/`,
-   `renderer_contract=worldcashbox@1`, payload, baseline, expiry and SHA-256
-   checksums. Baseline is `{renderer_build, non_editorial_slots:
-   "site-local-live"}`. The snapshot row is never edited through the API.
+   `renderer_contract=worldcashbox@2`, payload (hero text + resolved media
+   URLs), baseline, expiry and SHA-256 checksums. Baseline is
+   `{renderer_build, non_editorial_slots: "site-local-live"}`. The snapshot
+   row is never edited through the API.
 4. Sites POSTs canonical UTF-8 JSON to `/api/cms-preview/receive` with
    `X-WCB-Preview-Signature: sha256=<HMAC-SHA256(raw body)>`. The site checks
    HMAC, audience, exact schema, both checksums, build, 16-KiB limit and

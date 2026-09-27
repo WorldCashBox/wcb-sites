@@ -23,6 +23,7 @@ export type EditorChromeState = {
   saved: boolean
   busy: boolean
   onSave: () => Promise<boolean>
+  onPreview?: () => Promise<void>
 }
 
 type EditorChromeValue = {
@@ -72,13 +73,14 @@ export function EditorChromeBar() {
   const chrome = useOptionalEditorChrome()
   const { siteKey } = useActiveSite()
   const [publishing, setPublishing] = useState(false)
+  const [previewing, setPreviewing] = useState(false)
   const [error, setError] = useState('')
 
   const state = chrome?.state
   if (!state) return null
 
   async function onPublish() {
-    if (!state || publishing) return
+    if (!state || publishing || previewing) return
     if (!window.confirm(publishConfirmMessage(state.stream))) return
     setPublishing(true)
     setError('')
@@ -100,12 +102,28 @@ export function EditorChromeBar() {
     }
   }
 
+  async function onPreview() {
+    if (!state?.onPreview || publishing || previewing) return
+    setPreviewing(true)
+    setError('')
+    try {
+      await state.onPreview()
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Не удалось открыть предпросмотр'
+      setError(message)
+    } finally {
+      setPreviewing(false)
+    }
+  }
+
   const status =
     state.dirty
       ? 'Есть несохранённые изменения'
       : state.saved
         ? 'Черновик сохранён'
         : null
+  const actionsBusy = state.busy || publishing || previewing
 
   return (
     <div className="sites-chrome-bar">
@@ -119,15 +137,25 @@ export function EditorChromeBar() {
         <button
           type="button"
           className="btn btn-primary"
-          disabled={state.busy || publishing || !state.dirty}
+          disabled={actionsBusy || !state.dirty}
           onClick={() => void state.onSave()}
         >
           {state.busy ? 'Сохранение…' : 'Сохранить черновик'}
         </button>
+        {state.onPreview ? (
+          <button
+            type="button"
+            className="btn"
+            disabled={actionsBusy}
+            onClick={() => void onPreview()}
+          >
+            {previewing ? 'Предпросмотр…' : 'Предпросмотр'}
+          </button>
+        ) : null}
         <button
           type="button"
           className="btn"
-          disabled={state.busy || publishing}
+          disabled={actionsBusy}
           onClick={() => void onPublish()}
         >
           {publishing ? 'Публикация…' : 'Опубликовать'}

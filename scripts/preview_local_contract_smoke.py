@@ -32,12 +32,26 @@ def main() -> None:
     now = datetime.now(timezone.utc)
     preview_id = uuid.uuid4()
     revision_id = uuid.uuid4()
-    payload = {"hero": {**PAGE_HOME_DEFAULT_PAYLOAD["hero"],
-                        "title_line_1": "PYTHON PREVIEW CONTRACT"}}
+    payload = {
+        "hero": {
+            **PAGE_HOME_DEFAULT_PAYLOAD["hero"],
+            "title_line_1": "PYTHON PREVIEW CONTRACT",
+            "media": {
+                "left": {
+                    "src": "https://media.test/variants/left.webp",
+                    "alt": "Кассовое оборудование",
+                },
+                "right": {
+                    "src": "https://media.test/variants/right.webp",
+                    "alt": "POS-система",
+                },
+            },
+        }
+    }
     baseline = {"renderer_build": build, "non_editorial_slots": "site-local-live"}
     snapshot = {
         "preview_id": str(preview_id), "org_id": "wcb", "site_key": "worldcashbox",
-        "environment": "preview", "renderer_contract": "worldcashbox@1",
+        "environment": "preview", "renderer_contract": "worldcashbox@2",
         "route": "/", "revision_id": str(revision_id),
         "baseline": baseline, "baseline_checksum": payload_checksum(baseline),
         "payload": payload, "payload_checksum": payload_checksum(payload),

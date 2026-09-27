@@ -1112,7 +1112,7 @@ def create_page_home_preview(
     request_id: str = Depends(request_id_dep),
 ):
     try:
-        service.get_page_home_entry(principal.org_id, site_key)
+        service.get_page_home_v2_entry(principal.org_id, site_key)
         renderer_build = client.renderer_build()
         preview = service.create_page_home_preview(
             org_id=principal.org_id, site_key=site_key, actor_sub=principal.sub,

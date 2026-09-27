@@ -15,6 +15,7 @@ import {
   type HeroPayload,
   type MergeChoices,
 } from '@/lib/hero-merge'
+import { createHomePreview } from '@/lib/preview'
 
 type Revision = { id: string; number: number; payload: HeroPayload }
 type Entry = { current_revision: Revision | null }
@@ -28,6 +29,10 @@ export function HeroEditor() {
   const [baseline, setBaseline] = useState<HeroPayload | null>(null)
   const [state, setState] = useState<State>('loading')
   const [message, setMessage] = useState('')
+  const [tone, setTone] = useState<'info' | 'success' | 'warning' | 'error'>(
+    'info',
+  )
+  const [previewBusy, setPreviewBusy] = useState(false)
   const [serverRevision, setServerRevision] = useState<Revision | null>(null)
   const [mergeChoices, setMergeChoices] = useState<MergeChoices>({})
 
@@ -161,6 +166,7 @@ export function HeroEditor() {
       setForm(revision.payload)
       setBaseline(structuredClone(revision.payload))
       setState('saved')
+      setTone('success')
       setMessage(
         `Черновик сохранён (#${revision.number}). Опубликуйте через «Публикация».`,
       )
@@ -169,13 +175,59 @@ export function HeroEditor() {
       const err = error as Error & { body?: ApiError; status?: number }
       if (err.status === 409) {
         setState('conflict')
+        setTone('warning')
         setMessage('Черновик уже изменил другой редактор. Локальный текст оставлен в форме.')
         void fetchLatestForComparison()
         return false
       }
       setState('error')
+      setTone('error')
       setMessage(err.body?.error?.message || err.message || 'Ошибка сохранения hero')
       return false
+    }
+  }
+
+  async function openPreview() {
+    if (previewBusy || state === 'conflict' || state === 'saving') return
+    if (!form?.hero.media?.left || !form.hero.media.right) {
+      setTone('error')
+      setMessage('Для предпросмотра выберите оба изображения героя и сохраните черновик.')
+      return
+    }
+    setPreviewBusy(true)
+    setMessage('')
+    try {
+      let revisionId = entry?.current_revision?.id || null
+      if (dirty || !revisionId) {
+        const ok = await saveDraft()
+        if (!ok) return
+        revisionId = null
+      }
+      // After saveDraft, entry state may not have flushed into this closure.
+      const latest = await apiFetch<Entry>(siteApiPath(siteKey, '/entries/home-v2'))
+      revisionId = latest.current_revision?.id || revisionId
+      if (!revisionId) {
+        throw new Error('Сначала сохраните черновик главной.')
+      }
+      const preview = await createHomePreview(siteKey, revisionId)
+      if (preview.delivery_status !== 'delivered' || !preview.preview_url) {
+        throw new Error(
+          preview.error_code === 'preview_delivery_unknown'
+            ? 'Сайт не подтвердил доставку предпросмотра. Повторите через минуту.'
+            : 'Не удалось доставить предпросмотр на сайт.',
+        )
+      }
+      window.open(preview.preview_url, '_blank', 'noopener,noreferrer')
+      setTone('success')
+      setMessage(
+        `Предпросмотр открыт (до ${new Date(preview.expires_at).toLocaleTimeString('ru-RU')}).`,
+      )
+    } catch (error) {
+      const err = error as Error & { body?: ApiError }
+      setTone('error')
+      setMessage(err.body?.error?.message || err.message || 'Ошибка предпросмотра')
+    } finally {
+      setPreviewBusy(false)
     }
   }
 
@@ -184,12 +236,13 @@ export function HeroEditor() {
       stream: 'content',
       dirty,
       saved: state === 'saved' && !dirty,
-      busy: state === 'saving',
+      busy: state === 'saving' || previewBusy,
       onSave: () => saveDraft(),
+      onPreview: () => openPreview(),
     })
     return () => unregister()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dirty, state, form, entry, siteKey])
+  }, [dirty, state, form, entry, siteKey, previewBusy])
 
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -204,7 +257,13 @@ export function HeroEditor() {
     >
       {state === 'loading' && <StatusBanner tone="info">Загрузка…</StatusBanner>}
       {state === 'saving' && <StatusBanner tone="info">Сохранение…</StatusBanner>}
-      {state === 'saved' && <StatusBanner tone="success">{message}</StatusBanner>}
+      {previewBusy && <StatusBanner tone="info">Открываем предпросмотр…</StatusBanner>}
+      {state === 'saved' && message && (
+        <StatusBanner tone={tone}>{message}</StatusBanner>
+      )}
+      {state === 'ready' && message && (
+        <StatusBanner tone={tone}>{message}</StatusBanner>
+      )}
       {state === 'error' && <StatusBanner tone="error">{message}</StatusBanner>}
       {state === 'conflict' && (
         <StatusBanner tone="warning">
@@ -343,18 +402,32 @@ export function HeroEditor() {
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={state === 'saving' || state === 'conflict'}
+              disabled={state === 'saving' || state === 'conflict' || previewBusy}
             >
               {state === 'conflict'
                 ? 'Сначала разрешите конфликт'
                 : 'Сохранить черновик'}
             </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={
+                state === 'saving' ||
+                state === 'conflict' ||
+                previewBusy ||
+                !form.hero.media?.left ||
+                !form.hero.media.right
+              }
+              onClick={() => void openPreview()}
+            >
+              {previewBusy ? 'Предпросмотр…' : 'Предпросмотр'}
+            </button>
           </ActionRow>
         </form>
       )}
       <p className="sites-meta">
-        После сохранения откройте «Публикация», чтобы отправить главную и акции
-        на сайт.
+        Предпросмотр открывает сохранённый черновик на worldcashbox.ru на
+        10 минут. Публикация на сайт — отдельно.
       </p>
     </Panel>
   )

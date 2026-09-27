@@ -4,6 +4,7 @@ import copy
 import uuid
 import re
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import select
@@ -1044,7 +1045,7 @@ class SitesService:
         if not re.fullmatch(r"[0-9a-fA-F]{40}", renderer_build):
             raise ServiceError(503, "preview_unavailable", "Site renderer is not configured")
         site, content_type, entry = self._resolve_entry(
-            org_id, site_key, PAGE_HOME_CONTENT_TYPE, PAGE_HOME_SCHEMA_VERSION,
+            org_id, site_key, PAGE_HOME_CONTENT_TYPE, PAGE_HOME_V2_SCHEMA_VERSION,
             PAGE_HOME_ENTRY_KEY, "page.home",
         )
         revision = self.revisions.get_by_id(org_id, revision_id)
@@ -1054,6 +1055,10 @@ class SitesService:
             raise ServiceError(409, "revision_checksum_mismatch", "Revision integrity check failed")
         if validate_payload(content_type.json_schema, revision.payload):
             raise ServiceError(409, "revision_schema_mismatch", "Revision no longer matches schema")
+
+        public_payload = self._home_v2_preview_payload(
+            org_id, site.id, revision.payload,
+        )
 
         now = datetime.now(timezone.utc)
         preview_id = uuid.uuid4()
@@ -1067,13 +1072,13 @@ class SitesService:
             "org_id": org_id,
             "site_key": site_key,
             "environment": "preview",
-            "renderer_contract": "worldcashbox@1",
+            "renderer_contract": RENDERER_CONTRACT_V2,
             "route": "/",
             "revision_id": str(revision.id),
             "baseline": baseline,
             "baseline_checksum": payload_checksum(baseline),
-            "payload": revision.payload,
-            "payload_checksum": revision.payload_checksum,
+            "payload": public_payload,
+            "payload_checksum": payload_checksum(public_payload),
             "expires_at": expires_at.isoformat().replace("+00:00", "Z"),
         }
         snapshot["snapshot_checksum"] = payload_checksum(snapshot)
@@ -1102,7 +1107,7 @@ class SitesService:
         self, *, org_id: str, site_key: str, preview_id: uuid.UUID,
     ) -> PreviewSnapshot:
         site, _, entry = self._resolve_entry(
-            org_id, site_key, PAGE_HOME_CONTENT_TYPE, PAGE_HOME_SCHEMA_VERSION,
+            org_id, site_key, PAGE_HOME_CONTENT_TYPE, PAGE_HOME_V2_SCHEMA_VERSION,
             PAGE_HOME_ENTRY_KEY, "page.home",
         )
         preview = self.db.scalar(select(PreviewSnapshot).where(
@@ -1118,6 +1123,68 @@ class SitesService:
         if payload_checksum(preview.snapshot) != preview.snapshot_checksum:
             raise ServiceError(409, "preview_checksum_mismatch", "Preview integrity check failed")
         return preview
+
+    def _home_v2_preview_payload(
+        self, org_id: str, site_id: uuid.UUID, payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Project page.home@2 revision into a public hero snapshot with media URLs."""
+        hero = payload.get("hero")
+        if not isinstance(hero, dict) or not isinstance(hero.get("media"), dict):
+            raise ServiceError(
+                422, "preview_media_required",
+                "Preview requires hero.media.left and hero.media.right",
+            )
+        media = hero["media"]
+        left_ref = media.get("left")
+        right_ref = media.get("right")
+        if not isinstance(left_ref, dict) or not isinstance(right_ref, dict):
+            raise ServiceError(
+                422, "preview_media_required",
+                "Preview requires hero.media.left and hero.media.right",
+            )
+        assets = self._release_assets(
+            org_id,
+            site_id,
+            [(None, None, SimpleNamespace(payload=payload))],
+        )
+        by_key = {
+            (item["asset_id"], item["version_id"], item["variant"]): item
+            for item in assets
+        }
+
+        def resolve_side(ref: dict[str, Any], side: str) -> dict[str, str]:
+            try:
+                key = (str(ref["asset_id"]), str(ref["version_id"]), str(ref["variant"]))
+                alt = str(ref["alt"])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ServiceError(
+                    422, "preview_media_required",
+                    f"Preview hero.media.{side} is incomplete",
+                ) from exc
+            asset = by_key.get(key)
+            if asset is None:
+                raise ServiceError(
+                    422, "media_reference_not_ready",
+                    f"Preview hero.media.{side} must resolve to a ready media variant",
+                )
+            return {"src": asset["url"], "alt": alt}
+
+        return {
+            "hero": {
+                "eyebrow": hero["eyebrow"],
+                "title_line_1": hero["title_line_1"],
+                "title_line_2": hero["title_line_2"],
+                "lead": hero["lead"],
+                "supporting_line": hero["supporting_line"],
+                "primary_cta_label": hero["primary_cta_label"],
+                "secondary_cta_label": hero["secondary_cta_label"],
+                "benefits": copy.deepcopy(hero["benefits"]),
+                "media": {
+                    "left": resolve_side(left_ref, "left"),
+                    "right": resolve_side(right_ref, "right"),
+                },
+            }
+        }
 
     def _create_revision(
         self, *, org_id: str, site_key: str, actor_sub: str,
