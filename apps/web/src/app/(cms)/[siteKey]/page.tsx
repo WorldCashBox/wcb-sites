@@ -15,8 +15,10 @@ import { siteApiPath, siteAppPath } from '@/lib/site'
 type OverviewState = {
   products: number
   promotions: number
+  articles: number
   contentSync: string | null
   catalogSync: string | null
+  blogSync: string | null
 }
 
 export default function OverviewPage() {
@@ -29,20 +31,30 @@ export default function OverviewPage() {
     async function load() {
       setState('loading')
       try {
-        const [products, promotions, contentDeploy, catalogDeploy] =
-          await Promise.all([
-            apiFetch<unknown[]>(siteApiPath(siteKey, '/products')),
-            apiFetch<unknown[]>(siteApiPath(siteKey, '/promotions')),
-            apiFetch<DeploymentState>(siteApiPath(siteKey, '/deployment')),
-            apiFetch<DeploymentState>(
-              siteApiPath(siteKey, '/catalog/deployment'),
-            ),
-          ])
+        const [
+          products,
+          promotions,
+          articles,
+          contentDeploy,
+          catalogDeploy,
+          blogDeploy,
+        ] = await Promise.all([
+          apiFetch<unknown[]>(siteApiPath(siteKey, '/products')),
+          apiFetch<unknown[]>(siteApiPath(siteKey, '/promotions')),
+          apiFetch<unknown[]>(siteApiPath(siteKey, '/articles')),
+          apiFetch<DeploymentState>(siteApiPath(siteKey, '/deployment')),
+          apiFetch<DeploymentState>(
+            siteApiPath(siteKey, '/catalog/deployment'),
+          ),
+          apiFetch<DeploymentState>(siteApiPath(siteKey, '/blog/deployment')),
+        ])
         setData({
           products: products.length,
           promotions: promotions.length,
+          articles: articles.length,
           contentSync: contentDeploy.sync_state,
           catalogSync: catalogDeploy.sync_state,
+          blogSync: blogDeploy.sync_state,
         })
         setState('ready')
       } catch (error) {
@@ -99,6 +111,19 @@ export default function OverviewPage() {
               </ActionRow>
             </Panel>
 
+            <Panel title="Блог" headingId="overview-blog">
+              <p className="sites-overview-stat">{data.articles}</p>
+              <p className="muted">статей в черновиках</p>
+              <ActionRow>
+                <Link
+                  className="btn"
+                  href={siteAppPath(siteKey, '/blog/articles')}
+                >
+                  Открыть статьи
+                </Link>
+              </ActionRow>
+            </Panel>
+
             <Panel title="Публикация" headingId="overview-publish">
               {data.contentSync ? (
                 <StatusBanner tone={syncTone(data.contentSync)}>
@@ -108,6 +133,11 @@ export default function OverviewPage() {
               {data.catalogSync ? (
                 <StatusBanner tone={syncTone(data.catalogSync)}>
                   Каталог: {humanSync(data.catalogSync)}
+                </StatusBanner>
+              ) : null}
+              {data.blogSync ? (
+                <StatusBanner tone={syncTone(data.blogSync)}>
+                  Блог: {humanSync(data.blogSync)}
                 </StatusBanner>
               ) : null}
               <ActionRow>

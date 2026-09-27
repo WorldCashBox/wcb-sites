@@ -10,6 +10,7 @@ import {
   type AppShellNavItem,
 } from '@/components/wcb-shell'
 import {
+  IconArticles,
   IconCatalog,
   IconCategories,
   IconHome,
@@ -77,6 +78,13 @@ const NAV: NavDef[] = [
     match: (path) => path.startsWith('/catalog/categories'),
   },
   {
+    id: 'articles',
+    suffix: '/blog/articles',
+    label: 'Статьи',
+    icon: IconArticles,
+    match: (path) => path.startsWith('/blog/articles'),
+  },
+  {
     id: 'media',
     suffix: '/media',
     label: 'Медиа',
@@ -131,6 +139,12 @@ const TITLES: Array<{
     match: (path) => path.startsWith('/catalog/categories'),
     title: 'Категории',
     lead: 'Дерево категорий и подкатегорий',
+    wide: true,
+  },
+  {
+    match: (path) => path.startsWith('/blog/articles'),
+    title: 'Статьи',
+    lead: 'Черновики блога. Публичный сайт читает pin (CMS_BLOG_PUBLIC_RELEASE_ID).',
     wide: true,
   },
   {

@@ -167,6 +167,26 @@ export function IconPublish(props: IconProps = {}) {
   )
 }
 
+export function IconArticles(props: IconProps = {}) {
+  return (
+    <svg {...stroke(props)}>
+      <path
+        d="M6 4.5h9.5L18.5 7.5V19a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1Z"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M15 4.5V8h3.5M8 11.5h8M8 15h6"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
 /** @deprecated use IconPublish */
 export function IconRelease(props: IconProps = {}) {
   return <IconPublish {...props} />

@@ -81,5 +81,6 @@ Recorded 2026-09-28:
 Included: public pin reader, Content Hub write retirement in `cms`, machine
 auto-release after article sync, CMS publish UI for blog stream, docs catch-up.
 
-Excluded: auto-re-pin, deleting `data/articles/`, article editor UI in Sites,
-SEO/`site_settings`.
+Excluded: auto-re-pin, deleting `data/articles/`, SEO/`site_settings`.
+Article editor UI is in Sites at `/{siteKey}/blog/articles` (Slice 10); it still
+does not re-pin the public site.

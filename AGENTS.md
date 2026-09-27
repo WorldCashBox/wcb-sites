@@ -1,4 +1,4 @@
-# WCB Sites — agent notes (through Slice 09)
+# WCB Sites — agent notes (through Slice 10)
 
 - Product: independent Sites CMS modular monolith.
 - Auth: fail-closed Office JWT with `aud=sites`, `modules` contains `sites`. Legacy module id `site` is not accepted.
@@ -21,6 +21,9 @@
   `data/articles/`. Machine upsert/archive may auto-create a blog release;
   humans publish via `POST …/blog/releases`. Neither path re-pins the public
   site. See `docs/slice-09-blog-public-cutover.md`.
+- Slice 10: CMS article editor at `/{siteKey}/blog/articles` (list + structured
+  sections + archive). Sticky save uses `POST …/articles/upsert`; publish uses
+  blog stream. No article preview API; public pin still operator-owned.
 - Release storage must stay outside the target Git checkout and must never
   write or remove legacy products, promotions, or article JSON.
 - UI uses Office httpOnly cookie SSO; optional in-memory dev token only when NEXT_PUBLIC_SITES_ALLOW_DEV_TOKEN=1 (forbidden in production).
