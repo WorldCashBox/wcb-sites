@@ -15,11 +15,15 @@ export function Field({
   value,
   onChange,
   multiline = false,
+  type = 'text',
+  disabled = false,
 }: {
   label: string
   value: string
   onChange: (value: string) => void
   multiline?: boolean
+  type?: string
+  disabled?: boolean
 }) {
   return (
     <label className="field">
@@ -29,13 +33,52 @@ export function Field({
           value={value}
           onChange={(event) => onChange(event.target.value)}
           rows={4}
+          disabled={disabled}
         />
       ) : (
         <input
+          type={type}
           value={value}
           onChange={(event) => onChange(event.target.value)}
+          disabled={disabled}
         />
       )}
+    </label>
+  )
+}
+
+export function SelectField({
+  label,
+  value,
+  onChange,
+  options,
+  placeholder,
+  disabled = false,
+}: {
+  label: string
+  value: string
+  onChange: (value: string) => void
+  options: Array<{ value: string; label: string }>
+  placeholder?: string
+  disabled?: boolean
+}) {
+  return (
+    <label className="field">
+      {label}
+      <select
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        disabled={disabled}
+      >
+        {placeholder !== undefined ? (
+          <option value="">{placeholder}</option>
+        ) : null}
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
     </label>
   )
 }

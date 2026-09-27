@@ -6,6 +6,7 @@ import { ApiError, apiFetch } from '@/lib/api'
 import { useActiveSite } from '@/components/ActiveSite'
 import { siteApiPath } from '@/lib/site'
 import { MediaPicker, type MediaRef } from '@/components/media-picker'
+import { useEditorChrome } from '@/components/EditorChrome'
 import {
   changedHeroFields,
   heroFieldValue,
@@ -21,12 +22,19 @@ type State = 'loading' | 'ready' | 'saving' | 'saved' | 'error' | 'conflict'
 
 export function HeroEditor() {
   const { siteKey } = useActiveSite()
+  const { register, unregister } = useEditorChrome()
   const [entry, setEntry] = useState<Entry | null>(null)
   const [form, setForm] = useState<HeroPayload | null>(null)
+  const [baseline, setBaseline] = useState<HeroPayload | null>(null)
   const [state, setState] = useState<State>('loading')
   const [message, setMessage] = useState('')
   const [serverRevision, setServerRevision] = useState<Revision | null>(null)
   const [mergeChoices, setMergeChoices] = useState<MergeChoices>({})
+
+  const dirty =
+    form !== null &&
+    baseline !== null &&
+    JSON.stringify(form) !== JSON.stringify(baseline)
 
   async function load() {
     setState('loading')
@@ -35,17 +43,21 @@ export function HeroEditor() {
       const loaded = await apiFetch<Entry>(siteApiPath(siteKey, '/entries/home-v2'))
       setEntry(loaded)
       if (loaded.current_revision) {
-        setForm(loaded.current_revision.payload)
+        const payload = structuredClone(loaded.current_revision.payload)
+        setForm(payload)
+        setBaseline(structuredClone(payload))
       } else {
         const legacy = await apiFetch<Entry>(siteApiPath(siteKey, '/entries/home'))
         if (!legacy.current_revision) throw new Error('У page.home@1 нет текущей revision.')
-        setForm({
+        const payload = {
           ...structuredClone(legacy.current_revision.payload),
           hero: {
             ...structuredClone(legacy.current_revision.payload.hero),
             media: { left: null, right: null },
           },
-        })
+        }
+        setForm(payload)
+        setBaseline(structuredClone(payload))
         setMessage('Текст перенесён из предыдущей версии. Выберите два изображения и сохраните.')
       }
       setState('ready')
@@ -83,7 +95,9 @@ export function HeroEditor() {
   function replaceDraftWithServer() {
     if (!serverRevision) return
     if (!window.confirm('Локальный черновик будет удалён и заменён server revision. Это действие нельзя отменить. Продолжить?')) return
-    setForm(structuredClone(serverRevision.payload))
+    const payload = structuredClone(serverRevision.payload)
+    setForm(payload)
+    setBaseline(structuredClone(payload))
     setServerRevision(null)
     setState('ready')
     setMessage('Форма заменена серверной revision. Локальный черновик отброшен по явному действию.')
@@ -91,7 +105,9 @@ export function HeroEditor() {
 
   function resolveConflict() {
     if (!serverRevision || !form) return
-    setForm(mergeHeroDraft(serverRevision.payload, form, mergeChoices))
+    const merged = mergeHeroDraft(serverRevision.payload, form, mergeChoices)
+    setForm(merged)
+    setBaseline(structuredClone(serverRevision.payload))
     setEntry({ current_revision: serverRevision })
     setServerRevision(null)
     setMergeChoices({})
@@ -130,9 +146,10 @@ export function HeroEditor() {
     })
   }
 
-  async function save(event: FormEvent) {
-    event.preventDefault()
-    if (state === 'conflict' || state === 'saving' || !entry || !form) return
+  async function saveDraft(): Promise<boolean> {
+    if (state === 'conflict' || state === 'saving' || !entry || !form) {
+      return false
+    }
     setState('saving')
     setMessage('')
     try {
@@ -142,21 +159,41 @@ export function HeroEditor() {
       })
       setEntry({ current_revision: revision })
       setForm(revision.payload)
+      setBaseline(structuredClone(revision.payload))
       setState('saved')
       setMessage(
         `Черновик сохранён (#${revision.number}). Опубликуйте через «Публикация».`,
       )
+      return true
     } catch (error) {
       const err = error as Error & { body?: ApiError; status?: number }
       if (err.status === 409) {
         setState('conflict')
         setMessage('Черновик уже изменил другой редактор. Локальный текст оставлен в форме.')
         void fetchLatestForComparison()
-        return
+        return false
       }
       setState('error')
       setMessage(err.body?.error?.message || err.message || 'Ошибка сохранения hero')
+      return false
     }
+  }
+
+  useEffect(() => {
+    register({
+      stream: 'content',
+      dirty,
+      saved: state === 'saved' && !dirty,
+      busy: state === 'saving',
+      onSave: () => saveDraft(),
+    })
+    return () => unregister()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dirty, state, form, entry, siteKey])
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    await saveDraft()
   }
 
   return (

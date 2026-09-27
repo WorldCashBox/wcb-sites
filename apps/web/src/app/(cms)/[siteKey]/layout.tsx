@@ -4,6 +4,10 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { SitesShell } from '@/components/SitesShell'
 import { ActiveSiteProvider } from '@/components/ActiveSite'
+import {
+  EditorChromeBar,
+  EditorChromeProvider,
+} from '@/components/EditorChrome'
 import { StatusBanner } from '@/components/ui'
 import { ApiError, Site, apiFetch } from '@/lib/api'
 import { writeLastSiteKey } from '@/lib/site'
@@ -68,9 +72,16 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
 
   return (
     <ActiveSiteProvider site={site} sites={sites}>
-      <SitesShell siteKey={siteKey} sites={sites} site={site}>
-        {children}
-      </SitesShell>
+      <EditorChromeProvider>
+        <SitesShell
+          siteKey={siteKey}
+          sites={sites}
+          site={site}
+          pageActions={<EditorChromeBar />}
+        >
+          {children}
+        </SitesShell>
+      </EditorChromeProvider>
     </ActiveSiteProvider>
   )
 }

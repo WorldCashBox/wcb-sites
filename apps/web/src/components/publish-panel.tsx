@@ -15,6 +15,11 @@ import {
   humanSync,
   syncTone,
 } from '@/lib/releases'
+import {
+  publishCatalogStream,
+  publishConfirmMessage,
+  publishContentStream,
+} from '@/lib/publish'
 
 type HomeEntry = {
   current_revision: { id: string; number: number } | null
@@ -141,28 +146,13 @@ export function PublishPanel() {
 
   async function publishContent() {
     if (!homeV2 || busy) return
-    const expected = contentDeploy?.observed?.release_id ?? null
-    if (
-      !window.confirm(
-        `Опубликовать главную и ${promotionRevisions.length} акций?\nЧерновики на сайте обновятся после доставки.`,
-      )
-    ) {
+    if (!window.confirm(publishConfirmMessage('content'))) {
       return
     }
     setBusy('content')
     setActionError('')
     try {
-      const created = await apiFetch<ReleaseRow>(
-        siteApiPath(siteKey, '/releases'),
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            home_revision_id: homeV2.id,
-            promotion_revision_ids: promotionRevisions,
-            expected_observed_release_id: expected,
-          }),
-        },
-      )
+      const created = await publishContentStream(siteKey)
       setMessage(
         `Публикация #${created.number} создана (${humanStatus(created.status)}).`,
       )
@@ -208,23 +198,13 @@ export function PublishPanel() {
 
   async function publishCatalog() {
     if (busy) return
-    if (
-      !window.confirm(
-        'Опубликовать каталог (товары и категории)? Публичный сайт переключится на CMS-каталог после cutover.',
-      )
-    ) {
+    if (!window.confirm(publishConfirmMessage('catalog'))) {
       return
     }
     setBusy('catalog')
     setActionError('')
     try {
-      await apiFetch<ReleaseRow>(siteApiPath(siteKey, '/catalog/releases'), {
-        method: 'POST',
-        body: JSON.stringify({
-          expected_observed_release_id:
-            catalogDeploy?.observed?.release_id || null,
-        }),
-      })
+      await publishCatalogStream(siteKey)
       setMessage('Каталог поставлен в очередь на публикацию.')
       await refresh(true)
     } catch (error) {

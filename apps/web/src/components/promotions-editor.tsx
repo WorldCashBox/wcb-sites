@@ -6,6 +6,7 @@ import { useActiveSite } from '@/components/ActiveSite'
 import { siteApiPath } from '@/lib/site'
 import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
 import { MediaPicker, type MediaRef } from '@/components/media-picker'
+import { useEditorChrome } from '@/components/EditorChrome'
 
 type PromotionPayload = {
   id: number
@@ -42,16 +43,46 @@ function emptyPromotion(nextId: number): PromotionPayload {
   }
 }
 
+/** ISO → value for `<input type="datetime-local">` in local timezone. */
+function toDatetimeLocal(iso: string): string {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/** datetime-local value → ISO for API. */
+function fromDatetimeLocal(value: string): string {
+  if (!value) return new Date().toISOString()
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return new Date().toISOString()
+  return date.toISOString()
+}
+
+function formatUntilShort(iso: string | undefined): string {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `до ${pad(date.getDate())}.${pad(date.getMonth() + 1)}`
+}
+
 export function PromotionsEditor() {
   const { siteKey } = useActiveSite()
+  const { register, unregister } = useEditorChrome()
   const [entries, setEntries] = useState<Entry[]>([])
   const [entry, setEntry] = useState<Entry | null>(null)
   const [form, setForm] = useState<PromotionPayload>(emptyPromotion(1))
+  const [baseline, setBaseline] = useState<PromotionPayload>(emptyPromotion(1))
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [tone, setTone] = useState<'info' | 'success' | 'warning' | 'error'>(
     'info',
   )
+  const [savedFlash, setSavedFlash] = useState(false)
+
+  const dirty = JSON.stringify(form) !== JSON.stringify(baseline)
 
   async function load(selectId?: number) {
     const loaded = await apiFetch<Entry[]>(
@@ -63,12 +94,16 @@ export function PromotionsEditor() {
         (item) => item.current_revision?.payload.id === selectId,
       )
       if (selected?.current_revision) {
+        const payload = structuredClone(selected.current_revision.payload)
         setEntry(selected)
-        setForm(structuredClone(selected.current_revision.payload))
+        setForm(payload)
+        setBaseline(structuredClone(payload))
       }
     } else if (loaded[0]?.current_revision && !entry) {
+      const payload = structuredClone(loaded[0].current_revision.payload)
       setEntry(loaded[0])
-      setForm(structuredClone(loaded[0].current_revision.payload))
+      setForm(payload)
+      setBaseline(structuredClone(payload))
     }
   }
 
@@ -82,9 +117,12 @@ export function PromotionsEditor() {
 
   function select(item: Entry) {
     if (!item.current_revision) return
+    const payload = structuredClone(item.current_revision.payload)
     setEntry(item)
-    setForm(structuredClone(item.current_revision.payload))
+    setForm(payload)
+    setBaseline(structuredClone(payload))
     setMessage('')
+    setSavedFlash(false)
   }
 
   function createDraft() {
@@ -93,9 +131,12 @@ export function PromotionsEditor() {
       ...entries.map((item) => item.current_revision?.payload.id || 0),
     )
     setEntry(null)
-    setForm(emptyPromotion(maxId + 1))
+    const empty = emptyPromotion(maxId + 1)
+    setForm(empty)
+    setBaseline(structuredClone(empty))
     setMessage('Новая акция. Номер фиксируется после первого сохранения.')
     setTone('info')
+    setSavedFlash(false)
   }
 
   function setField(key: keyof PromotionPayload, value: string) {
@@ -103,11 +144,16 @@ export function PromotionsEditor() {
       ...current,
       [key]: key === 'id' || key === 'order' ? Number(value) : value,
     }))
+    setSavedFlash(false)
   }
 
-  async function save(event: FormEvent) {
-    event.preventDefault()
-    if (busy) return
+  async function saveDraft() {
+    if (busy) return false
+    if (!form.media) {
+      setTone('error')
+      setMessage('Чтобы сохранить, выберите изображение.')
+      return false
+    }
     setBusy(true)
     setMessage('')
     try {
@@ -123,9 +169,11 @@ export function PromotionsEditor() {
       })
       await load(form.id)
       setTone('success')
+      setSavedFlash(true)
       setMessage(
         `Акция сохранена (черновик #${revision.number}). Опубликуйте через «Публикация».`,
       )
+      return true
     } catch (error) {
       const err = error as Error & { body?: ApiError; status?: number }
       if (err.status === 409 && entry) {
@@ -150,9 +198,27 @@ export function PromotionsEditor() {
         setTone('error')
         setMessage(err.body?.error?.message || err.message)
       }
+      return false
     } finally {
       setBusy(false)
     }
+  }
+
+  useEffect(() => {
+    register({
+      stream: 'content',
+      dirty,
+      saved: savedFlash && !dirty,
+      busy,
+      onSave: () => saveDraft(),
+    })
+    return () => unregister()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dirty, savedFlash, busy, form, entry, siteKey])
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    await saveDraft()
   }
 
   async function archive() {
@@ -170,10 +236,13 @@ export function PromotionsEditor() {
         },
       )
       setEntry(null)
-      setForm(emptyPromotion(1))
+      const empty = emptyPromotion(1)
+      setForm(empty)
+      setBaseline(structuredClone(empty))
       await load()
       setTone('success')
       setMessage('Акция архивирована.')
+      setSavedFlash(false)
     } catch (error) {
       const err = error as Error & { body?: ApiError }
       setTone('error')
@@ -213,17 +282,13 @@ export function PromotionsEditor() {
                 {item.current_revision?.payload.title || 'Без названия'}
               </strong>
               <div className="sites-picker__meta">
-                #{item.current_revision?.payload.id}
+                {formatUntilShort(item.current_revision?.payload.validUntil) ||
+                  'Без срока'}
               </div>
             </button>
           ))}
         </div>
         <form onSubmit={save}>
-          <Field
-            label="Номер"
-            value={String(form.id)}
-            onChange={(value) => !entry && setField('id', value)}
-          />
           <Field
             label="Заголовок"
             value={form.title}
@@ -236,14 +301,18 @@ export function PromotionsEditor() {
             multiline
           />
           <Field
-            label="Дата начала (ISO)"
-            value={form.date}
-            onChange={(value) => setField('date', value)}
+            label="Дата начала"
+            type="datetime-local"
+            value={toDatetimeLocal(form.date)}
+            onChange={(value) => setField('date', fromDatetimeLocal(value))}
           />
           <Field
-            label="Действует до (ISO)"
-            value={form.validUntil}
-            onChange={(value) => setField('validUntil', value)}
+            label="Действует до"
+            type="datetime-local"
+            value={toDatetimeLocal(form.validUntil)}
+            onChange={(value) =>
+              setField('validUntil', fromDatetimeLocal(value))
+            }
           />
           <Field
             label="Бейдж"
@@ -260,21 +329,28 @@ export function PromotionsEditor() {
             value={String(form.order)}
             onChange={(value) => setField('order', value)}
           />
+          <MediaPicker
+            label="Изображение"
+            value={form.media}
+            onChange={(media) => {
+              setForm((current) => ({ ...current, media }))
+              setSavedFlash(false)
+            }}
+          />
           <details className="sites-support">
-            <summary>Legacy-путь изображения</summary>
+            <summary>Для поддержки</summary>
             <Field
-              label="Путь (старый формат)"
+              label="Номер"
+              value={String(form.id)}
+              onChange={(value) => !entry && setField('id', value)}
+              disabled={Boolean(entry)}
+            />
+            <Field
+              label="Legacy-путь изображения"
               value={form.image}
               onChange={(value) => setField('image', value)}
             />
           </details>
-          <MediaPicker
-            label="Изображение"
-            value={form.media}
-            onChange={(media) =>
-              setForm((current) => ({ ...current, media }))
-            }
-          />
           <ActionRow>
             <button
               type="submit"

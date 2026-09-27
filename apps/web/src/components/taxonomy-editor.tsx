@@ -5,6 +5,8 @@ import { ApiError, apiFetch } from '@/lib/api'
 import { useActiveSite } from '@/components/ActiveSite'
 import { siteApiPath } from '@/lib/site'
 import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
+import { slugify } from '@/lib/slug'
+import { useEditorChrome } from '@/components/EditorChrome'
 
 type Subcategory = { id: string; name: string; order: number }
 type Category = {
@@ -32,10 +34,28 @@ function emptyCategory(order: number): Category {
   }
 }
 
+function ensureIds(categories: Category[]): Category[] {
+  return categories.map((item, order) => {
+    const id = item.id.trim() || slugify(item.name)
+    return {
+      ...item,
+      id,
+      order,
+      subcategories: item.subcategories.map((sub, subOrder) => ({
+        ...sub,
+        id: sub.id.trim() || slugify(sub.name),
+        order: subOrder,
+      })),
+    }
+  })
+}
+
 export function TaxonomyEditor() {
   const { siteKey } = useActiveSite()
+  const { register, unregister } = useEditorChrome()
   const [entry, setEntry] = useState<Entry | null>(null)
   const [categories, setCategories] = useState<Category[]>([])
+  const [baseline, setBaseline] = useState<Category[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -44,15 +64,20 @@ export function TaxonomyEditor() {
   )
   const [showRaw, setShowRaw] = useState(false)
   const [raw, setRaw] = useState('{"categories":[]}')
+  const [savedFlash, setSavedFlash] = useState(false)
 
   const selected =
     categories.find((item) => item.id === selectedId) ||
     (selectedId === '__new__'
-      ? categories.find((item) => !item.id && item.name === '')
+      ? categories.find((item) => !item.id)
       : null) ||
     null
 
-  async function load() {
+  const dirty =
+    JSON.stringify(categories) !== JSON.stringify(baseline) ||
+    (showRaw && raw !== JSON.stringify({ categories: baseline }, null, 2))
+
+  async function load(preferId?: string) {
     const loaded = await apiFetch<Entry>(
       siteApiPath(siteKey, '/catalog/taxonomy'),
     )
@@ -60,8 +85,11 @@ export function TaxonomyEditor() {
     const payload = loaded.current_revision?.payload || { categories: [] }
     const sorted = [...payload.categories].sort((a, b) => a.order - b.order)
     setCategories(sorted)
+    setBaseline(structuredClone(sorted))
     setRaw(JSON.stringify(payload, null, 2))
-    if (sorted.length && !selectedId) {
+    if (preferId && sorted.some((item) => item.id === preferId)) {
+      setSelectedId(preferId)
+    } else if (sorted.length && (!selectedId || selectedId === '__new__')) {
       setSelectedId(sorted[0].id)
     }
   }
@@ -87,20 +115,23 @@ export function TaxonomyEditor() {
         return item
       }),
     )
+    setSavedFlash(false)
   }
 
   function addCategory() {
     const next = emptyCategory(categories.length)
     setCategories((current) => [...current, next])
     setSelectedId('__new__')
-    setMessage('Новая категория. Задайте id и название, затем сохраните.')
+    setMessage('Новая категория. Укажите название — код создастся сам.')
     setTone('info')
+    setSavedFlash(false)
   }
 
   function removeCategory(id: string) {
     if (!window.confirm('Удалить категорию из черновика?')) return
     setCategories((current) => current.filter((item) => item.id !== id))
     if (selectedId === id) setSelectedId(null)
+    setSavedFlash(false)
   }
 
   function moveCategory(id: string, dir: -1 | 1) {
@@ -113,6 +144,7 @@ export function TaxonomyEditor() {
       ;[next[index], next[swap]] = [next[swap], next[index]]
       return next.map((item, order) => ({ ...item, order }))
     })
+    setSavedFlash(false)
   }
 
   function addSubcategory() {
@@ -142,9 +174,8 @@ export function TaxonomyEditor() {
     })
   }
 
-  async function save(event: FormEvent) {
-    event.preventDefault()
-    if (busy) return
+  async function saveDraft() {
+    if (busy) return false
     setBusy(true)
     setMessage('')
     try {
@@ -152,21 +183,17 @@ export function TaxonomyEditor() {
       if (showRaw) {
         payload = JSON.parse(raw) as TaxonomyPayload
       } else {
-        const normalized = categories.map((item, order) => ({
-          ...item,
-          order,
-          subcategories: item.subcategories.map((sub, subOrder) => ({
-            ...sub,
-            order: subOrder,
-          })),
-        }))
+        const normalized = ensureIds(categories)
         for (const cat of normalized) {
-          if (!cat.id.trim() || !cat.name.trim()) {
-            throw new Error('У каждой категории нужны id и название.')
+          if (!cat.name.trim()) {
+            throw new Error('У каждой категории нужно название.')
+          }
+          if (!cat.id.trim()) {
+            throw new Error('Не удалось получить код категории из названия.')
           }
           for (const sub of cat.subcategories) {
-            if (!sub.id.trim() || !sub.name.trim()) {
-              throw new Error('У каждой подкатегории нужны id и название.')
+            if (!sub.name.trim()) {
+              throw new Error('У каждой подкатегории нужно название.')
             }
           }
         }
@@ -182,11 +209,17 @@ export function TaxonomyEditor() {
           }),
         },
       )
-      await load()
+      const keepId =
+        selectedId && selectedId !== '__new__'
+          ? selectedId
+          : payload.categories.find((item) => item.name === selected?.name)?.id
+      await load(keepId)
       setTone('success')
+      setSavedFlash(true)
       setMessage(
         `Категории сохранены (черновик #${revision.number}). Опубликуйте каталог, чтобы увидеть на сайте.`,
       )
+      return true
     } catch (error) {
       const err = error as Error & { body?: ApiError; status?: number }
       if (err.status === 409) {
@@ -207,9 +240,27 @@ export function TaxonomyEditor() {
         setTone('error')
         setMessage(err.body?.error?.message || err.message)
       }
+      return false
     } finally {
       setBusy(false)
     }
+  }
+
+  useEffect(() => {
+    register({
+      stream: 'catalog',
+      dirty,
+      saved: savedFlash && !dirty,
+      busy,
+      onSave: () => saveDraft(),
+    })
+    return () => unregister()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dirty, savedFlash, busy, categories, raw, showRaw, siteKey])
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    await saveDraft()
   }
 
   const sorted = [...categories].sort((a, b) => a.order - b.order)
@@ -241,7 +292,15 @@ export function TaxonomyEditor() {
 
       {showRaw ? (
         <form onSubmit={save}>
-          <Field label="categories JSON" value={raw} onChange={setRaw} multiline />
+          <Field
+            label="categories JSON"
+            value={raw}
+            onChange={(value) => {
+              setRaw(value)
+              setSavedFlash(false)
+            }}
+            multiline
+          />
           <ActionRow>
             <button type="submit" className="btn btn-primary" disabled={busy}>
               Сохранить черновик
@@ -267,14 +326,11 @@ export function TaxonomyEditor() {
                         ? ' is-active'
                         : ''
                     }`}
-                    onClick={() =>
-                      setSelectedId(item.id || '__new__')
-                    }
+                    onClick={() => setSelectedId(item.id || '__new__')}
                   >
                     <strong>{item.name || 'Без названия'}</strong>
                     <div className="sites-picker__meta">
-                      {item.id || 'новый'} ·{' '}
-                      {item.subcategories.length} подкат.
+                      {item.subcategories.length} подкатегорий
                     </div>
                   </button>
                   {item.id ? (
@@ -312,31 +368,14 @@ export function TaxonomyEditor() {
               {selected ? (
                 <>
                   <Field
-                    label="Код (id)"
-                    value={selected.id}
-                    onChange={(value) => updateSelected({ id: value })}
-                  />
-                  <Field
                     label="Название"
                     value={selected.name}
                     onChange={(value) => updateSelected({ name: value })}
-                  />
-                  <Field
-                    label="Иконка"
-                    value={selected.icon}
-                    onChange={(value) => updateSelected({ icon: value })}
                   />
                   <fieldset className="sites-fieldset">
                     <legend>Подкатегории</legend>
                     {selected.subcategories.map((sub, index) => (
                       <div key={index} className="sites-sub-row">
-                        <Field
-                          label="Код"
-                          value={sub.id}
-                          onChange={(value) =>
-                            updateSub(index, { id: value })
-                          }
-                        />
                         <Field
                           label="Название"
                           value={sub.name}
@@ -344,6 +383,16 @@ export function TaxonomyEditor() {
                             updateSub(index, { name: value })
                           }
                         />
+                        <details className="sites-support">
+                          <summary>Для поддержки</summary>
+                          <Field
+                            label="Код"
+                            value={sub.id}
+                            onChange={(value) =>
+                              updateSub(index, { id: value })
+                            }
+                          />
+                        </details>
                         <button
                           type="button"
                           className="btn btn-danger"
@@ -361,6 +410,19 @@ export function TaxonomyEditor() {
                       Добавить подкатегорию
                     </button>
                   </fieldset>
+                  <details className="sites-support">
+                    <summary>Для поддержки</summary>
+                    <Field
+                      label="Код (id)"
+                      value={selected.id}
+                      onChange={(value) => updateSelected({ id: value })}
+                    />
+                    <Field
+                      label="Иконка"
+                      value={selected.icon}
+                      onChange={(value) => updateSelected({ icon: value })}
+                    />
+                  </details>
                 </>
               ) : (
                 <p className="empty-hint">Выберите категорию слева</p>

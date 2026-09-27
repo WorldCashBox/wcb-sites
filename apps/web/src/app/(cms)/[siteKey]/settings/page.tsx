@@ -14,6 +14,7 @@ import {
 import { useActiveSite } from '@/components/ActiveSite'
 import { siteApiPath } from '@/lib/site'
 import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
+import { useEditorChrome } from '@/components/EditorChrome'
 
 type UiState =
   | 'loading'
@@ -26,9 +27,11 @@ type UiState =
 
 export default function SettingsPage() {
   const { siteKey, site } = useActiveSite()
+  const { register, unregister } = useEditorChrome()
   const [tokenInput, setTokenInput] = useState('')
   const [entry, setEntry] = useState<EntryResponse | null>(null)
   const [form, setForm] = useState<SiteSettingsPayload>(emptyPayload())
+  const [baseline, setBaseline] = useState<SiteSettingsPayload>(emptyPayload())
   const [state, setState] = useState<UiState>('loading')
   const [message, setMessage] = useState('')
   const [fieldErrors, setFieldErrors] = useState<
@@ -39,6 +42,8 @@ export default function SettingsPage() {
     actual?: string
   } | null>(null)
   const allowDevToken = isDevTokenUiEnabled()
+
+  const dirty = JSON.stringify(form) !== JSON.stringify(baseline)
 
   async function loadAll() {
     setState('loading')
@@ -51,12 +56,16 @@ export default function SettingsPage() {
       )
       setEntry(loadedEntry)
       if (!loadedEntry.current_revision) {
-        setForm(emptyPayload())
+        const empty = emptyPayload()
+        setForm(empty)
+        setBaseline(structuredClone(empty))
         setState('empty')
         setMessage('Контакты ещё не заданы — заполните форму и сохраните.')
         return
       }
-      setForm(loadedEntry.current_revision.payload)
+      const payload = structuredClone(loadedEntry.current_revision.payload)
+      setForm(payload)
+      setBaseline(structuredClone(payload))
       setState('ready')
     } catch (error) {
       const err = error as Error & { body?: ApiError; status?: number }
@@ -90,9 +99,9 @@ export default function SettingsPage() {
     })
   }
 
-  async function onSave(event: FormEvent) {
-    event.preventDefault()
-    if (!entry?.current_revision && state !== 'empty') return
+  async function saveDraft(): Promise<boolean> {
+    if (!entry?.current_revision && state !== 'empty') return false
+    if (state === 'saving') return false
     setState('saving')
     setMessage('')
     setFieldErrors([])
@@ -123,13 +132,15 @@ export default function SettingsPage() {
         current_revision: revision,
       })
       setForm(revision.payload)
+      setBaseline(structuredClone(revision.payload))
       setState('saved')
       setMessage('Черновик сохранён. Чтобы изменения попали на сайт — опубликуйте.')
+      return true
     } catch (error) {
       const err = error as Error & { body?: ApiError; status?: number }
       if (err.status === 401) {
         // apiFetch already redirects to Office login
-        return
+        return false
       }
       if (err.status === 409 && err.body?.error) {
         setState('conflict')
@@ -145,17 +156,35 @@ export default function SettingsPage() {
         } catch {
           // keep local form
         }
-        return
+        return false
       }
       if (err.status === 422 && err.body?.error?.details?.fields) {
         setState('error')
         setFieldErrors(err.body.error.details.fields)
         setMessage(err.body.error.message)
-        return
+        return false
       }
       setState('error')
       setMessage(err.body?.error?.message || err.message || 'Ошибка сохранения')
+      return false
     }
+  }
+
+  useEffect(() => {
+    register({
+      stream: 'content',
+      dirty,
+      saved: state === 'saved' && !dirty,
+      busy: state === 'saving',
+      onSave: () => saveDraft(),
+    })
+    return () => unregister()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dirty, state, form, entry, siteKey])
+
+  async function onSave(event: FormEvent) {
+    event.preventDefault()
+    await saveDraft()
   }
 
   function onDevTokenSubmit(event: FormEvent) {
