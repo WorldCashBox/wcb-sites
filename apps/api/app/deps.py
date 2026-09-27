@@ -131,6 +131,29 @@ def require_article_sync_edit(
         raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
 
 
+def require_article_sync_read(
+    request: Request,
+    settings: Settings = Depends(settings_dep),
+) -> Principal:
+    """Office reader JWT or scoped article machine secret (read blog release status)."""
+    from fastapi import HTTPException
+
+    authorization = request.headers.get("authorization")
+    if authorization is not None:
+        scheme, _, value = authorization.partition(" ")
+        if scheme.lower() == "bearer" and value.strip():
+            machine = authenticate_article_machine_token(value.strip(), settings)
+            if machine is not None:
+                return machine
+    try:
+        token = extract_access_token(request, settings)
+        principal = authenticate_office_token(token, settings)
+        principal.require(Permission.READ)
+        return principal
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
+
+
 def assert_article_machine_scope(
     principal: Principal, site_key: str, settings: Settings
 ) -> None:

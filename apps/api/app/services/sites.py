@@ -784,7 +784,11 @@ class SitesService:
         payload: dict[str, Any],
         request_id: str,
     ) -> dict[str, Any]:
-        """Idempotent single-article upsert. Never publishes or bulk-deletes."""
+        """Idempotent single-article upsert. Never bulk-deletes.
+
+        Does not create a release by itself; machine callers trigger blog release
+        via request_blog_release_after_article_sync after a successful write.
+        """
         if not isinstance(payload, dict):
             raise ServiceError(422, "article_invalid", "Article payload must be an object")
         slug = payload.get("slug")
@@ -969,6 +973,7 @@ class SitesService:
         actor_sub: str,
         expected_observed_release_id: uuid.UUID | None,
         request_id: str,
+        allow_empty: bool = False,
     ) -> tuple[Release, list[ReleaseItem]]:
         site = self._require_release_site(org_id, site_key)
         article_type = self.content_types.get(
@@ -989,8 +994,26 @@ class SitesService:
             ).all()
         )
         if not article_entries:
-            raise ServiceError(
-                422, "blog_articles_required", "At least one article revision is required"
+            if not allow_empty:
+                raise ServiceError(
+                    422,
+                    "blog_articles_required",
+                    "At least one article revision is required",
+                )
+            return self._create_release_transaction(
+                org_id=org_id,
+                site=site,
+                resolved_items=[],
+                actor_sub=actor_sub,
+                expected_observed_release_id=expected_observed_release_id,
+                request_id=request_id,
+                audit_action="release.create",
+                rollback_of_id=None,
+                snapshot_entries=[],
+                snapshot_assets=[],
+                require_current_revisions=False,
+                stream=RELEASE_STREAM_BLOG,
+                renderer_contract=RENDERER_CONTRACT_BLOG,
             )
         resolved: list[tuple[Any, Entry, Any]] = []
         slugs: set[str] = set()
@@ -1035,6 +1058,60 @@ class SitesService:
             stream=RELEASE_STREAM_BLOG,
             renderer_contract=RENDERER_CONTRACT_BLOG,
         )
+
+    def request_blog_release_after_article_sync(
+        self,
+        *,
+        org_id: str,
+        site_key: str,
+        actor_sub: str,
+        request_id: str,
+        allow_empty: bool = False,
+    ) -> tuple[Release, list[ReleaseItem]]:
+        """Create a blog release for article-sync machine writes.
+
+        Retries once on observed-deployment conflict. Does not grant general
+        CMS publish; scoped to the blog stream only.
+        """
+        site = self._require_release_site(org_id, site_key)
+        observed = self.observed.get(
+            org_id, site.id, RELEASE_ENVIRONMENT_PRODUCTION, stream=RELEASE_STREAM_BLOG
+        )
+        expected = observed.release_id if observed is not None else None
+        try:
+            return self.create_blog_release(
+                org_id=org_id,
+                site_key=site_key,
+                actor_sub=actor_sub,
+                expected_observed_release_id=expected,
+                request_id=request_id,
+                allow_empty=allow_empty,
+            )
+        except ServiceError as exc:
+            if exc.code != "deployment_conflict":
+                raise
+            observed = self.observed.get(
+                org_id, site.id, RELEASE_ENVIRONMENT_PRODUCTION, stream=RELEASE_STREAM_BLOG
+            )
+            expected = observed.release_id if observed is not None else None
+            return self.create_blog_release(
+                org_id=org_id,
+                site_key=site_key,
+                actor_sub=actor_sub,
+                expected_observed_release_id=expected,
+                request_id=request_id,
+                allow_empty=allow_empty,
+            )
+
+    def get_blog_release(
+        self, org_id: str, site_key: str, release_id: uuid.UUID
+    ) -> tuple[Release, list[ReleaseItem]]:
+        site = self._require_release_site(org_id, site_key)
+        release = self.releases.get_by_id(org_id, site.id, release_id)
+        if release is None or getattr(release, "stream", "content") != RELEASE_STREAM_BLOG:
+            raise ServiceError(404, "release_not_found", "Blog release not found")
+        items = self.release_items.list_for_release(org_id, release.id)
+        return release, items
 
     def create_page_home_preview(
         self, *, org_id: str, site_key: str, actor_sub: str,
@@ -1366,7 +1443,7 @@ class SitesService:
         results: list[tuple[Release, list[ReleaseItem]]] = []
         for release in releases:
             items = self.release_items.list_for_release(org_id, release.id)
-            if not items:
+            if not items and stream != RELEASE_STREAM_BLOG:
                 raise RuntimeError(f"release {release.id} is missing release_items")
             results.append((release, items))
         return results
@@ -1921,13 +1998,14 @@ class SitesService:
                 },
             )
             audit_metadata: dict[str, Any] = {
-                "revision_id": str(resolved_items[0][2].id),
                 "revision_ids": [str(item[2].id) for item in resolved_items],
                 "release_number": number,
                 "manifest_checksum": manifest_checksum,
                 "stream": stream,
                 "renderer_contract": renderer_contract,
             }
+            if resolved_items:
+                audit_metadata["revision_id"] = str(resolved_items[0][2].id)
             if rollback_of_id is not None:
                 audit_metadata["rollback_of_id"] = str(rollback_of_id)
             self.audit.create(

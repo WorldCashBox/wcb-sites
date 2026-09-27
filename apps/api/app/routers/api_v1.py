@@ -19,6 +19,7 @@ from app.deps import (
     require_sbis_sync_edit,
     assert_sbis_machine_scope,
     require_article_sync_edit,
+    require_article_sync_read,
     assert_article_machine_scope,
     request_id_dep,
     media_service,
@@ -73,11 +74,21 @@ from app.services.media import MediaService
 router = APIRouter(prefix="/api/v1")
 
 
-def _entry_out(site, content_type, entry, head) -> EntryOut:
+def _entry_out(
+    site,
+    content_type,
+    entry,
+    head,
+    *,
+    release_id=None,
+    release_status=None,
+) -> EntryOut:
     return EntryOut(
         id=entry.id, site_key=site.site_key, content_type=content_type.key,
         schema_version=content_type.schema_version, entry_key=entry.entry_key,
         current_revision=RevisionOut.model_validate(head) if head else None,
+        release_id=release_id,
+        release_status=release_status,
     )
 
 
@@ -731,6 +742,16 @@ def upsert_article(
             payload=body.article,
             request_id=request_id,
         )
+        if principal.is_article_machine:
+            release, _items = service.request_blog_release_after_article_sync(
+                org_id=principal.org_id,
+                site_key=site_key,
+                actor_sub=principal.sub,
+                request_id=request_id,
+                allow_empty=False,
+            )
+            result["release_id"] = release.id
+            result["release_status"] = release.status
         return ArticleUpsertOut(**result)
     except ServiceError as exc:
         return _error_response(
@@ -764,7 +785,26 @@ def archive_article(
         )
         if content_type is None:
             raise ServiceError(404, "content_type_not_found", "article@1 not found")
-        return _entry_out(site, content_type, entry, head)
+        release_id = None
+        release_status = None
+        if principal.is_article_machine:
+            release, _items = service.request_blog_release_after_article_sync(
+                org_id=principal.org_id,
+                site_key=site_key,
+                actor_sub=principal.sub,
+                request_id=request_id,
+                allow_empty=True,
+            )
+            release_id = release.id
+            release_status = release.status
+        return _entry_out(
+            site,
+            content_type,
+            entry,
+            head,
+            release_id=release_id,
+            release_status=release_status,
+        )
     except ServiceError as exc:
         return _error_response(
             status_code=exc.status_code, code=exc.code, message=exc.message,
@@ -787,6 +827,31 @@ def list_blog_releases(
             request_id=request_id, details=exc.details,
         )
     return [_release_out(release, items) for release, items in rows]
+
+
+@router.get(
+    "/sites/{site_key}/blog/releases/{release_id}",
+    response_model=ReleaseOut,
+)
+def get_blog_release(
+    site_key: str,
+    release_id: uuid.UUID,
+    principal: Principal = Depends(require_article_sync_read),
+    settings: Settings = Depends(settings_dep),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    assert_article_machine_scope(principal, site_key, settings)
+    try:
+        release, items = service.get_blog_release(
+            principal.org_id, site_key, release_id
+        )
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+    return _release_out(release, items)
 
 
 @router.post("/sites/{site_key}/blog/releases", response_model=ReleaseOut)
@@ -1273,7 +1338,7 @@ def _release_out(release, items) -> ReleaseOut:
         for entry in release.snapshot.get("entries", [])
         if uuid.UUID(entry["revision_id"]) in revision_ids
     ]
-    if not output_items:
+    if not output_items and items:
         raise RuntimeError(f"release {release.id} has no valid response items")
     return ReleaseOut(
         id=release.id,
@@ -1283,7 +1348,7 @@ def _release_out(release, items) -> ReleaseOut:
         stream=getattr(release, "stream", "content") or "content",
         manifest_checksum=release.manifest_checksum,
         rollback_of_id=release.rollback_of_id,
-        revision_id=output_items[0].revision_id,
+        revision_id=output_items[0].revision_id if output_items else None,
         items=output_items,
         created_by=release.created_by,
         created_at=release.created_at,

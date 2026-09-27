@@ -75,6 +75,8 @@ class EntryOut(BaseModel):
     schema_version: int
     entry_key: str
     current_revision: RevisionOut | None
+    release_id: uuid.UUID | None = None
+    release_status: str | None = None
 
 
 class CreateRevisionRequest(BaseModel):
@@ -147,7 +149,7 @@ class ReleaseOut(BaseModel):
     stream: str = "content"
     manifest_checksum: str
     rollback_of_id: uuid.UUID | None
-    revision_id: uuid.UUID
+    revision_id: uuid.UUID | None = None
     items: list[ReleaseItemOut] = Field(default_factory=list)
     created_by: str
     created_at: datetime
@@ -209,6 +211,8 @@ class ArticleUpsertOut(BaseModel):
     entry_id: str
     revision_id: str
     revision_number: int
+    release_id: uuid.UUID | None = None
+    release_status: str | None = None
 
 
 class ArchiveArticleRequest(BaseModel):

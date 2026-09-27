@@ -16,6 +16,7 @@ import {
   syncTone,
 } from '@/lib/releases'
 import {
+  publishBlogStream,
   publishCatalogStream,
   publishConfirmMessage,
   publishContentStream,
@@ -33,8 +34,9 @@ type PromotionEntry = {
   } | null
 }
 
-type ActionBusy = 'content' | 'catalog' | 'retry' | 'rollback' | null
+type ActionBusy = 'content' | 'catalog' | 'blog' | 'retry' | 'rollback' | null
 type LoadState = 'loading' | 'ready' | 'error'
+type StreamKind = 'content' | 'catalog' | 'blog'
 
 function formatError(error: unknown): string {
   const err = error as Error & { body?: ApiError; status?: number }
@@ -54,12 +56,14 @@ export function PublishPanel() {
   const [actionError, setActionError] = useState('')
   const [contentReleases, setContentReleases] = useState<ReleaseRow[]>([])
   const [catalogReleases, setCatalogReleases] = useState<ReleaseRow[]>([])
+  const [blogReleases, setBlogReleases] = useState<ReleaseRow[]>([])
   const [contentDeploy, setContentDeploy] = useState<DeploymentState | null>(
     null,
   )
   const [catalogDeploy, setCatalogDeploy] = useState<DeploymentState | null>(
     null,
   )
+  const [blogDeploy, setBlogDeploy] = useState<DeploymentState | null>(null)
   const [homeV2, setHomeV2] = useState<{ id: string; number: number } | null>(
     null,
   )
@@ -85,6 +89,8 @@ export function PublishPanel() {
         contentDep,
         catalogList,
         catalogDep,
+        blogList,
+        blogDep,
       ] = await Promise.all([
         apiFetch<HomeEntry>(siteApiPath(siteKey, '/entries/home')),
         apiFetch<HomeEntry>(siteApiPath(siteKey, '/entries/home-v2')),
@@ -95,6 +101,8 @@ export function PublishPanel() {
         apiFetch<DeploymentState>(
           siteApiPath(siteKey, '/catalog/deployment'),
         ),
+        apiFetch<ReleaseRow[]>(siteApiPath(siteKey, '/blog/releases')),
+        apiFetch<DeploymentState>(siteApiPath(siteKey, '/blog/deployment')),
       ])
       setLegacyHome(home.current_revision)
       setHomeV2(homeV2Entry.current_revision)
@@ -112,6 +120,8 @@ export function PublishPanel() {
       setContentDeploy(contentDep)
       setCatalogReleases(catalogList)
       setCatalogDeploy(catalogDep)
+      setBlogReleases(blogList)
+      setBlogDeploy(blogDep)
       setLoadState('ready')
     } catch (error) {
       setLoadState('error')
@@ -125,7 +135,8 @@ export function PublishPanel() {
 
   const needsPoll =
     contentReleases.some((row) => ACTIVE_RELEASE_STATUSES.has(row.status)) ||
-    catalogReleases.some((row) => ACTIVE_RELEASE_STATUSES.has(row.status))
+    catalogReleases.some((row) => ACTIVE_RELEASE_STATUSES.has(row.status)) ||
+    blogReleases.some((row) => ACTIVE_RELEASE_STATUSES.has(row.status))
 
   useEffect(() => {
     if (pollRef.current) {
@@ -214,10 +225,52 @@ export function PublishPanel() {
     }
   }
 
-  async function retry(
-    kind: 'content' | 'catalog',
-    release: ReleaseRow,
-  ) {
+  async function publishBlog() {
+    if (busy) return
+    if (!window.confirm(publishConfirmMessage('blog'))) {
+      return
+    }
+    setBusy('blog')
+    setActionError('')
+    try {
+      await publishBlogStream(siteKey)
+      setMessage(
+        'Blog release поставлен в очередь. Публичные статьи сменятся после обновления pin (CMS_BLOG_PUBLIC_RELEASE_ID).',
+      )
+      await refresh(true)
+    } catch (error) {
+      setActionError(formatError(error))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  function streamPaths(kind: StreamKind, releaseId: string) {
+    if (kind === 'content') {
+      return {
+        retry: siteApiPath(siteKey, `/releases/${releaseId}/retry`),
+        rollback: siteApiPath(siteKey, `/releases/${releaseId}/rollback`),
+        deploy: contentDeploy,
+      }
+    }
+    if (kind === 'catalog') {
+      return {
+        retry: siteApiPath(siteKey, `/catalog/releases/${releaseId}/retry`),
+        rollback: siteApiPath(
+          siteKey,
+          `/catalog/releases/${releaseId}/rollback`,
+        ),
+        deploy: catalogDeploy,
+      }
+    }
+    return {
+      retry: siteApiPath(siteKey, `/blog/releases/${releaseId}/retry`),
+      rollback: siteApiPath(siteKey, `/blog/releases/${releaseId}/rollback`),
+      deploy: blogDeploy,
+    }
+  }
+
+  async function retry(kind: StreamKind, release: ReleaseRow) {
     if (busy) return
     if (release.status !== 'failed' && release.status !== 'unknown') return
     if (!window.confirm(`Повторить доставку публикации #${release.number}?`)) {
@@ -225,14 +278,11 @@ export function PublishPanel() {
     }
     setBusy('retry')
     setActionError('')
-    const base =
-      kind === 'content'
-        ? siteApiPath(siteKey, `/releases/${release.id}/retry`)
-        : siteApiPath(siteKey, `/catalog/releases/${release.id}/retry`)
+    const paths = streamPaths(kind, release.id)
     try {
-      await apiFetch(base, {
+      await apiFetch(paths.retry, {
         method: 'POST',
-        body: kind === 'catalog' ? '{}' : undefined,
+        body: kind === 'content' ? undefined : '{}',
       })
       setMessage(`Публикация #${release.number} снова в очереди.`)
       await refresh(true)
@@ -243,13 +293,10 @@ export function PublishPanel() {
     }
   }
 
-  async function rollback(
-    kind: 'content' | 'catalog',
-    release: ReleaseRow,
-  ) {
+  async function rollback(kind: StreamKind, release: ReleaseRow) {
     if (busy || release.status !== 'succeeded') return
-    const deploy = kind === 'content' ? contentDeploy : catalogDeploy
-    const expected = deploy?.observed?.release_id ?? null
+    const paths = streamPaths(kind, release.id)
+    const expected = paths.deploy?.observed?.release_id ?? null
     if (
       !window.confirm(
         `Откатить сайт к публикации #${release.number}? Будет создана новая запись отката.`,
@@ -259,12 +306,8 @@ export function PublishPanel() {
     }
     setBusy('rollback')
     setActionError('')
-    const base =
-      kind === 'content'
-        ? siteApiPath(siteKey, `/releases/${release.id}/rollback`)
-        : siteApiPath(siteKey, `/catalog/releases/${release.id}/rollback`)
     try {
-      await apiFetch(base, {
+      await apiFetch(paths.rollback, {
         method: 'POST',
         body: JSON.stringify({ expected_observed_release_id: expected }),
       })
@@ -415,6 +458,34 @@ export function PublishPanel() {
               busy={busy}
               onRetry={(r) => void retry('catalog', r)}
               onRollback={(r) => void rollback('catalog', r)}
+            />
+          </Panel>
+
+          <Panel
+            title="Блог"
+            lead="Статьи. Релиз доставляет snapshot; публичный сайт читает pin (CMS_BLOG_PUBLIC_RELEASE_ID) — новый release не становится публичным сам. Content Hub machine sync может создать release автоматически."
+            headingId="publish-blog"
+          >
+            {blogDeploy && (
+              <StatusBanner tone={syncTone(blogDeploy.sync_state)}>
+                Статус: {humanSync(blogDeploy.sync_state)}
+              </StatusBanner>
+            )}
+            <ActionRow>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy !== null}
+                onClick={() => void publishBlog()}
+              >
+                {busy === 'blog' ? 'Публикация…' : 'Опубликовать блог'}
+              </button>
+            </ActionRow>
+            <ReleaseList
+              releases={blogReleases}
+              busy={busy}
+              onRetry={(r) => void retry('blog', r)}
+              onRollback={(r) => void rollback('blog', r)}
             />
           </Panel>
         </>

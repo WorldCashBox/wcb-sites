@@ -75,4 +75,4 @@ Included: public pin reader, admin write retirement in `cms`, SBIS→CMS path,
 docs/UI catch-up for the pin model.
 
 Excluded: auto-publish-on-sync, deleting legacy JSON, SEO/`site_settings` in
-catalog, blog stream (Slice 09).
+catalog. Blog stream public cutover: [Slice 09](slice-09-blog-public-cutover.md).

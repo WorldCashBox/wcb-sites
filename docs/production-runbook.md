@@ -11,7 +11,9 @@ Target: `sites.worldcashbox.ru` on the WCB Hub VPS, application directory `/opt/
   no host ports, joined to `edge` (HTTPS egress to the receiver) and `data` (PostgreSQL);
 - PostgreSQL is reachable only on the internal `data` network;
 - `/etc/wcb/sites.env` is the only production secret/config file and is never committed;
-- public `worldcashbox.ru` renderer stays dark: it does not read CMS release snapshots.
+- public `worldcashbox.ru` serves pinned CMS releases for home, catalog, and
+  blog (`renderer` / `catalog_renderer` / `blog_renderer` = `cms`); it does not
+  read live Sites DB at request time.
 
 ## Release worker readiness
 

@@ -1,4 +1,4 @@
-# WCB Sites — agent notes (through Slice 08)
+# WCB Sites — agent notes (through Slice 09)
 
 - Product: independent Sites CMS modular monolith.
 - Auth: fail-closed Office JWT with `aud=sites`, `modules` contains `sites`. Legacy module id `site` is not accepted.
@@ -15,6 +15,12 @@
   + pinned `CMS_CATALOG_PUBLIC_RELEASE_ID` on worldcashbox). Delivering a catalog
   release updates the site store; the public site keeps reading the pin until
   operators re-pin. See `docs/slice-08-catalog-public-cutover.md`.
+- Slice 09: blog stream `blog` / `worldcashbox-blog@1` (article@1 + machine
+  Content Hub sync). Public cutover is **live** (`CMS_BLOG_PUBLIC_RENDER_MODE=cms`
+  + pinned `CMS_BLOG_PUBLIC_RELEASE_ID`). Blog receiver never writes
+  `data/articles/`. Machine upsert/archive may auto-create a blog release;
+  humans publish via `POST …/blog/releases`. Neither path re-pins the public
+  site. See `docs/slice-09-blog-public-cutover.md`.
 - Release storage must stay outside the target Git checkout and must never
   write or remove legacy products, promotions, or article JSON.
 - UI uses Office httpOnly cookie SSO; optional in-memory dev token only when NEXT_PUBLIC_SITES_ALLOW_DEV_TOKEN=1 (forbidden in production).

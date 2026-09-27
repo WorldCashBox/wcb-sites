@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from sqlalchemy import select
+
 from app.models import (
     RELEASE_STREAM_BLOG,
     RELEASE_STREAM_CATALOG,
     RELEASE_STREAM_CONTENT,
+    OutboxEvent,
+    Release,
 )
 from app.security import load_article_schema, validate_payload
 from tests.conftest import auth_header, make_token
@@ -67,7 +71,7 @@ def test_stream_constants_include_blog():
     assert RELEASE_STREAM_BLOG == "blog"
 
 
-def test_article_upsert_idempotent(client, monkeypatch):
+def test_article_upsert_idempotent(client, monkeypatch, db_session):
     secret = "a" * 32
     monkeypatch.setenv("ARTICLE_SYNC_SECRET", secret)
     monkeypatch.setenv("ARTICLE_SYNC_ORG_ID", "wcb")
@@ -87,6 +91,19 @@ def test_article_upsert_idempotent(client, monkeypatch):
     body1 = first.json()
     assert body1["status"] == "created"
     assert body1["slug"] == SAMPLE_ARTICLE["slug"]
+    assert body1["release_id"] is not None
+    assert body1["release_status"] == "queued"
+    import uuid as uuid_mod
+
+    release_id = uuid_mod.UUID(body1["release_id"])
+    outbox = db_session.scalar(
+        select(OutboxEvent).where(OutboxEvent.aggregate_id == release_id)
+    )
+    assert outbox is not None
+    assert outbox.topic == "release.deliver"
+    release = db_session.get(Release, release_id)
+    assert release is not None
+    assert release.stream == RELEASE_STREAM_BLOG
 
     second = client.post(
         f"/api/v1/sites/{site_key}/articles/upsert",
@@ -97,6 +114,8 @@ def test_article_upsert_idempotent(client, monkeypatch):
     body2 = second.json()
     assert body2["status"] == "unchanged"
     assert body2["revision_id"] == body1["revision_id"]
+    assert body2["release_id"] is not None
+    assert body2["release_id"] != body1["release_id"]
 
     changed = {**SAMPLE_ARTICLE, "title": "Обновлённый заголовок"}
     third = client.post(
@@ -108,7 +127,30 @@ def test_article_upsert_idempotent(client, monkeypatch):
     body3 = third.json()
     assert body3["status"] == "updated"
     assert body3["revision_id"] != body1["revision_id"]
+    assert body3["release_id"] is not None
     get_settings.cache_clear()
+
+
+def test_human_upsert_does_not_auto_release(client):
+    headers = auth_header(make_token(role="admin"))
+    site_key = "worldcashbox"
+
+    upsert = client.post(
+        f"/api/v1/sites/{site_key}/articles/upsert",
+        headers=headers,
+        json={"article": SAMPLE_ARTICLE},
+    )
+    assert upsert.status_code == 200, upsert.text
+    body = upsert.json()
+    assert body.get("release_id") is None
+    assert body.get("release_status") is None
+
+    blog_desired = client.get(
+        f"/api/v1/sites/{site_key}/blog/deployment",
+        headers=headers,
+    )
+    assert blog_desired.status_code == 200, blog_desired.text
+    assert blog_desired.json().get("desired") is None
 
 
 def test_article_machine_scope_fail_closed(client, monkeypatch):
@@ -133,6 +175,49 @@ def test_article_machine_scope_fail_closed(client, monkeypatch):
         json={"article": SAMPLE_ARTICLE},
     )
     assert other_site.status_code == 403
+    get_settings.cache_clear()
+
+
+def test_machine_get_blog_release_and_publish_forbidden(client, monkeypatch):
+    secret = "d" * 32
+    monkeypatch.setenv("ARTICLE_SYNC_SECRET", secret)
+    monkeypatch.setenv("ARTICLE_SYNC_ORG_ID", "wcb")
+    monkeypatch.setenv("ARTICLE_SYNC_SITE_KEY", "worldcashbox")
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+    headers = {"Authorization": f"Bearer {secret}"}
+    site_key = "worldcashbox"
+
+    upsert = client.post(
+        f"/api/v1/sites/{site_key}/articles/upsert",
+        headers=headers,
+        json={"article": SAMPLE_ARTICLE},
+    )
+    assert upsert.status_code == 200, upsert.text
+    release_id = upsert.json()["release_id"]
+
+    got = client.get(
+        f"/api/v1/sites/{site_key}/blog/releases/{release_id}",
+        headers=headers,
+    )
+    assert got.status_code == 200, got.text
+    assert got.json()["id"] == release_id
+    assert got.json()["stream"] == "blog"
+    assert got.json()["status"] == "queued"
+
+    other_site = client.get(
+        f"/api/v1/sites/other-site/blog/releases/{release_id}",
+        headers=headers,
+    )
+    assert other_site.status_code == 403
+
+    create = client.post(
+        f"/api/v1/sites/{site_key}/blog/releases",
+        headers=headers,
+        json={"expected_observed_release_id": None},
+    )
+    assert create.status_code in {401, 403}
     get_settings.cache_clear()
 
 
