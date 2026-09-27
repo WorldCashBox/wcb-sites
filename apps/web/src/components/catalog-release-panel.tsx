@@ -95,7 +95,9 @@ export function CatalogReleasePanel() {
         }),
       })
       await refresh(true)
-      setMessage('Catalog release поставлен в очередь (dark delivery).')
+      setMessage(
+        'Catalog release поставлен в очередь. Публичный сайт сменится после обновления pin (CMS_CATALOG_PUBLIC_RELEASE_ID).',
+      )
     } catch (error) {
       setActionError(formatError(error))
     } finally {
@@ -144,8 +146,8 @@ export function CatalogReleasePanel() {
 
   return (
     <Panel
-      title="Catalog release (dark)"
-      lead="Публикация каталога (dark). Не пишет legacy products.json."
+      title="Catalog release"
+      lead="Доставляет snapshot каталога на сайт. Публичные страницы читают закреплённый release id (pin на сервере сайта), а не последний delivered автоматически."
       headingId="catalog-release-heading"
     >
       {loadState === 'loading' ? (

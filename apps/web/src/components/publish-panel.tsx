@@ -384,7 +384,7 @@ export function PublishPanel() {
 
           <Panel
             title="Каталог"
-            lead="Товары и категории. Публичный cutover каталога — отдельный этап."
+            lead="Товары и категории. Релиз доставляет snapshot; публичный сайт читает pin (CMS_CATALOG_PUBLIC_RELEASE_ID) — новый release не становится публичным сам."
             headingId="publish-catalog"
           >
             {catalogDeploy && (

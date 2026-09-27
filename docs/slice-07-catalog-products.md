@@ -5,8 +5,10 @@ Status: dark rollout complete on production, 2026-09-22.
 ## Decision
 
 Slice 07 adds tenant-scoped catalog content to Sites CMS and delivers it as an
-independent dark release stream. The public WorldCashbox renderer continues to
-read `data/products.json` and `data/categories.json`. Public cutover is Slice 08.
+independent dark release stream. At the time of this drill the public
+WorldCashbox renderer still read `data/products.json` and `data/categories.json`.
+**Public cutover is closed in [Slice 08](slice-08-catalog-public-cutover.md)**
+(pinned CMS catalog reader; production `catalog_renderer=cms`).
 
 Chosen architecture:
 
