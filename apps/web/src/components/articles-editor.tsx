@@ -74,7 +74,7 @@ const HUB_URL = (
 ).replace(/\/$/, '')
 
 function hubPostUrl(slug: string): string {
-  return \/posts?slug=\
+  return `${HUB_URL}/posts?slug=${encodeURIComponent(slug)}`
 }
 
 function todayIso(): string {
@@ -529,6 +529,10 @@ export function ArticlesEditor() {
       lead={`Всего: ${entries.length}. Сохранение — черновик; на сайт — через «Опубликовать» (blog pin).`}
       headingId="articles-heading"
     >
+      <StatusBanner tone="info">
+        Редакторский канон — Content Hub. Здесь правки для доставки на сайт;
+        изменить оригинал удобнее в Hub.
+      </StatusBanner>
       {previewBusy ? (
         <StatusBanner tone="info">Открываем предпросмотр…</StatusBanner>
       ) : null}
@@ -893,6 +897,16 @@ export function ArticlesEditor() {
             >
               {previewBusy ? 'Предпросмотр…' : 'Предпросмотр'}
             </button>
+            {entry && form.slug ? (
+              <a
+                className="btn"
+                href={hubPostUrl(form.slug)}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Открыть в Hub
+              </a>
+            ) : null}
             {entry ? (
               <button
                 type="button"
