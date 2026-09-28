@@ -17,6 +17,14 @@ type AuthMe = {
   email: string
 }
 
+function topbarGivenName(me: AuthMe | null): string {
+  if (!me) return ''
+  const parts = (me.name || '').trim().split(/\s+/).filter(Boolean)
+  if (parts.length >= 2) return parts[1]
+  if (parts.length === 1) return parts[0]
+  return (me.email || '').trim()
+}
+
 /** Loads session and renders shared `@wcb/ui` TopbarAccount. */
 export function TopbarAccount() {
   const [me, setMe] = useState<AuthMe | null>(null)
@@ -49,7 +57,7 @@ export function TopbarAccount() {
 
   return (
     <SharedTopbarAccount
-      displayName={(me?.name || me?.email || '').trim()}
+      displayName={topbarGivenName(me)}
       profileHref={`${OFFICE_URL}/profile`}
       themeStorageKey="wcb_sites_theme"
       onLogout={() => void logout()}
