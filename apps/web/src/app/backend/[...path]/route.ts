@@ -36,6 +36,19 @@ async function proxy(request: NextRequest, path: string[]) {
   const upstreamContentType = upstream.headers.get('content-type')
   if (upstreamContentType) responseHeaders.set('content-type', upstreamContentType)
 
+  // Forward Set-Cookie so API logout can clear Office SSO cookies in the browser.
+  const getSetCookie = (
+    upstream.headers as Headers & { getSetCookie?: () => string[] }
+  ).getSetCookie
+  if (typeof getSetCookie === 'function') {
+    for (const cookie of getSetCookie.call(upstream.headers)) {
+      responseHeaders.append('set-cookie', cookie)
+    }
+  } else {
+    const single = upstream.headers.get('set-cookie')
+    if (single) responseHeaders.append('set-cookie', single)
+  }
+
   return new NextResponse(body, {
     status: upstream.status,
     headers: responseHeaders,

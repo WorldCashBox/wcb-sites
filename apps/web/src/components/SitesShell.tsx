@@ -6,7 +6,6 @@ import { usePathname, useRouter } from 'next/navigation'
 import {
   AppShell,
   BrandLockup,
-  ThemeToggle,
   type AppShellNavItem,
 } from '@/components/wcb-shell'
 import {
@@ -22,6 +21,8 @@ import {
   IconPublish,
   IconSettings,
 } from '@/components/SitesIcons'
+import { Select } from '@/components/Select'
+import { TopbarAccount } from '@/components/TopbarAccount'
 import type { Site } from '@/lib/api'
 import {
   pathWithinSite,
@@ -221,27 +222,29 @@ export function SitesShell({
     router.push(remapPathToSite(pathname, siteKey, nextKey))
   }
 
+  const siteOptions = [
+    ...sites.map((item) => ({
+      value: item.site_key,
+      label: item.name,
+    })),
+    ...(!sites.some((s) => s.site_key === siteKey)
+      ? [{ value: siteKey, label: siteKey }]
+      : []),
+  ]
+
   const siteSwitcher =
     sites.length > 0 ? (
       <div className="sites-site-switch">
-        <label className="sites-site-switch__field">
+        <div className="sites-site-switch__field">
           <span className="sites-site-switch__label">Сайт</span>
-          <select
-            className="input"
+          <Select
+            className="sites-site-switch__select"
             value={siteKey}
+            options={siteOptions}
             aria-label="Выбор сайта"
-            onChange={(event) => onSiteChange(event.target.value)}
-          >
-            {sites.map((item) => (
-              <option key={item.id} value={item.site_key}>
-                {item.name}
-              </option>
-            ))}
-            {!sites.some((s) => s.site_key === siteKey) && (
-              <option value={siteKey}>{siteKey}</option>
-            )}
-          </select>
-        </label>
+            onChange={onSiteChange}
+          />
+        </div>
         {sites.length > 1 ? (
           <Link className="sites-site-switch__all" href="/?pick=1">
             Все
@@ -265,7 +268,7 @@ export function SitesShell({
       topbarExtra={siteSwitcher}
       sidebarStorageKey="wcb_sites_sidebar_mode"
       sidebarLabel="Навигация Sites"
-      topbarEnd={<ThemeToggle storageKey="wcb_sites_theme" />}
+      topbarEnd={<TopbarAccount />}
     >
       <p className="page-lead">{meta.lead}</p>
       {children}

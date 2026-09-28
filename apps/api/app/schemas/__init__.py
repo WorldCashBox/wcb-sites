@@ -24,6 +24,14 @@ class ErrorResponse(BaseModel):
     error: ErrorBody
 
 
+class AuthMeOut(BaseModel):
+    sub: str
+    org_id: str
+    email: str
+    name: str
+    role: str
+
+
 class SiteOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

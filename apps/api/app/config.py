@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     office_jwt_issuer: str = ""
     office_jwt_audience: str = "sites"
     office_access_cookie: str = "wcb_access"
+    office_refresh_cookie: str = "wcb_refresh"
+    # Match Office COOKIE_DOMAIN in production (e.g. .worldcashbox.ru) so logout
+    # can clear the shared SSO cookie. Empty = host-only (local/dev).
+    office_cookie_domain: str = ""
     office_url: str = "https://office.worldcashbox.ru"
     office_registry_timeout_seconds: float = Field(default=5.0, gt=0, le=30)
     office_registry_max_bytes: int = Field(

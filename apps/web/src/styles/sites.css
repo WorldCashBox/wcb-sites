@@ -177,12 +177,14 @@ html[data-theme='dark'] .sites-picker__item.is-active {
   white-space: nowrap;
 }
 
-.sites-site-switch .input,
-.sites-site-switch select {
+.sites-site-switch__select {
   min-width: 10rem;
   max-width: 16rem;
+}
+
+.sites-site-switch__select .ui-select__trigger {
   min-height: 2.25rem;
-  padding: 0.35rem 0.65rem;
+  padding: 0.3rem 0.55rem 0.3rem 0.65rem;
   font-size: 0.875rem;
 }
 
@@ -200,6 +202,123 @@ html[data-theme='dark'] .sites-picker__item.is-active {
 
 html[data-theme='dark'] .sites-site-switch__all {
   color: var(--brand-300);
+}
+
+/* Custom listbox select — Office `ui-select` pattern */
+.ui-select {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  vertical-align: top;
+}
+
+.ui-select__trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 2.6rem;
+  padding: 0.45rem 0.65rem 0.45rem 0.75rem;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms var(--ease-color), box-shadow 140ms var(--ease-out),
+    background-color 140ms var(--ease-color);
+}
+
+.ui-select__trigger:hover {
+  border-color: color-mix(in srgb, var(--ink) 22%, var(--input-border));
+}
+
+.ui-select__trigger.is-open,
+.ui-select__trigger:focus-visible {
+  outline: none;
+  border-color: var(--brand-600);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-400) 28%, transparent);
+}
+
+.ui-select__value {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-select__value.is-placeholder {
+  color: var(--muted);
+}
+
+.ui-select__chevron {
+  flex-shrink: 0;
+  display: inline-flex;
+  color: var(--muted);
+  transition: transform 140ms var(--ease-out);
+}
+
+.ui-select__trigger.is-open .ui-select__chevron {
+  transform: rotate(180deg);
+}
+
+.ui-select__menu {
+  position: fixed;
+  z-index: 120;
+  margin: 0;
+  padding: 0.3rem;
+  list-style: none;
+  overflow: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--ink) 14%, transparent);
+  outline: none;
+}
+
+.ui-select__option {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  cursor: pointer;
+  font-size: 0.9rem;
+  line-height: 1.3;
+}
+
+.ui-select__option-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-select__option.is-active {
+  background: color-mix(in srgb, var(--btn-primary-bg) 12%, var(--surface));
+}
+
+.ui-select__option.is-selected {
+  font-weight: 600;
+}
+
+.ui-select__option.is-selected.is-active {
+  background: color-mix(in srgb, var(--btn-primary-bg) 18%, var(--surface));
+}
+
+.ui-select__swatch {
+  flex-shrink: 0;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 999px;
+  background: var(--muted);
 }
 
 .sites-overview-grid {

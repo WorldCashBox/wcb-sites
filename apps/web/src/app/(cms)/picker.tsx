@@ -6,9 +6,9 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import {
   AppShell,
   BrandLockup,
-  ThemeToggle,
 } from '@/components/wcb-shell'
 import { IconOffice } from '@/components/SitesIcons'
+import { TopbarAccount } from '@/components/TopbarAccount'
 import { ActionRow, StatusBanner } from '@/components/ui'
 import { ApiError, Site, apiFetch } from '@/lib/api'
 import {
@@ -78,7 +78,7 @@ export default function SitePickerPage() {
       title="Сайты"
       sidebarStorageKey="wcb_sites_sidebar_mode"
       sidebarLabel="Навигация Sites"
-      topbarEnd={<ThemeToggle storageKey="wcb_sites_theme" />}
+      topbarEnd={<TopbarAccount />}
     >
       <p className="page-lead">Выберите сайт для работы в CMS</p>
       <div className="sites-stack">

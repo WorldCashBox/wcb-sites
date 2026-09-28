@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
@@ -26,6 +26,7 @@ from app.deps import (
     sites_service,
 )
 from app.schemas import (
+    AuthMeOut,
     AuditEventOut,
     ArchiveEntryRequest,
     ArchiveArticleRequest,
@@ -73,6 +74,42 @@ from app.services.sites import ServiceError, SitesService
 from app.services.media import MediaService
 
 router = APIRouter(prefix="/api/v1")
+
+
+def _clear_office_cookies(response: JSONResponse, settings: Settings) -> None:
+    """Drop Office SSO cookies. Domain must match how Office set them."""
+    names = (settings.office_access_cookie, settings.office_refresh_cookie)
+    domain = (settings.office_cookie_domain or "").strip() or None
+    for name in names:
+        if not name:
+            continue
+        response.delete_cookie(name, path="/")
+        if domain:
+            response.delete_cookie(name, path="/", domain=domain)
+
+
+@router.get("/auth/me", response_model=AuthMeOut)
+def auth_me(principal: Principal = Depends(require_read)) -> AuthMeOut:
+    if principal.is_machine:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "machine_forbidden"},
+        )
+    return AuthMeOut(
+        sub=principal.sub,
+        org_id=principal.org_id,
+        email=principal.email,
+        name=principal.name,
+        role=principal.role,
+    )
+
+
+@router.post("/auth/logout")
+def auth_logout(settings: Settings = Depends(settings_dep)) -> JSONResponse:
+    """Clear shared Office cookies for this browser. Does not revoke Office sessions."""
+    response = JSONResponse({"ok": True})
+    _clear_office_cookies(response, settings)
+    return response
 
 
 def _entry_out(
