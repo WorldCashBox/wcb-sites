@@ -295,6 +295,22 @@ html[data-theme="dark"] .side-nav__link.is-active .side-nav__icon {
   min-width: 0;
 }
 
+.side-nav__badge {
+  flex-shrink: 0;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1.25rem;
+  text-align: center;
+  color: #fff;
+  background: var(--danger);
+  font-variant-numeric: proportional-nums;
+  letter-spacing: var(--tracking-nums);
+}
+
 .side-nav__external {
   display: inline-flex;
   flex-shrink: 0;

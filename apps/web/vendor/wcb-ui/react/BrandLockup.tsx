@@ -1,6 +1,13 @@
 'use client'
 
-import type { ReactNode } from 'react'
+import type { ComponentType, ReactNode } from 'react'
+
+type BrandLinkProps = {
+  href: string
+  className?: string
+  'aria-label'?: string
+  children?: ReactNode
+}
 
 type Props = {
   href?: string | null
@@ -8,6 +15,8 @@ type Props = {
   className?: string
   markSrc?: string
   ariaLabel?: string
+  /** Soft-nav wrapper (e.g. next/link). Falls back to native <a>. */
+  linkComponent?: ComponentType<BrandLinkProps>
 }
 
 export function BrandLockup({
@@ -16,6 +25,7 @@ export function BrandLockup({
   className = '',
   markSrc = '/brand/logo-icon.png',
   ariaLabel = 'WorldCashbox',
+  linkComponent: LinkComponent,
 }: Props) {
   const inner: ReactNode = (
     <>
@@ -39,17 +49,22 @@ export function BrandLockup({
     </>
   )
 
+  const cls = `brand-lockup ${className}`.trim()
+
   if (href) {
+    if (LinkComponent) {
+      return (
+        <LinkComponent href={href} className={cls} aria-label={ariaLabel}>
+          {inner}
+        </LinkComponent>
+      )
+    }
     return (
-      <a
-        href={href}
-        className={`brand-lockup ${className}`.trim()}
-        aria-label={ariaLabel}
-      >
+      <a href={href} className={cls} aria-label={ariaLabel}>
         {inner}
       </a>
     )
   }
 
-  return <div className={`brand-lockup ${className}`.trim()}>{inner}</div>
+  return <div className={cls}>{inner}</div>
 }

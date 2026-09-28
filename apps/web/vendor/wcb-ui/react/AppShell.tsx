@@ -1,11 +1,23 @@
 'use client'
 
 import {
+  type ComponentType,
+  type MouseEventHandler,
   type ReactNode,
   useEffect,
   useLayoutEffect,
   useState,
 } from 'react'
+
+/** Router-agnostic link (Next Link, RR Link, or native <a>). */
+export type AppShellLinkProps = {
+  href: string
+  className?: string
+  children?: ReactNode
+  onClick?: MouseEventHandler<HTMLAnchorElement>
+  'aria-current'?: 'page' | undefined
+  'aria-label'?: string
+}
 
 export type SidebarMode = 'pinned' | 'hover' | 'manual'
 
@@ -21,6 +33,8 @@ export type AppShellNavItem = {
   id: string
   label: string
   icon?: ReactNode
+  /** Optional count/status chip after the label (e.g. inbox attention). */
+  badge?: ReactNode
   active?: boolean
   external?: boolean
   href?: string
@@ -43,6 +57,11 @@ export type AppShellProps = {
   /** aria-label for the desktop sidebar */
   sidebarLabel?: string
   className?: string
+  /**
+   * Soft-nav for internal items (e.g. next/link). External items stay on <a>.
+   * Omit to use native anchors (full document load).
+   */
+  linkComponent?: ComponentType<AppShellLinkProps>
 }
 
 function readSidebarMode(key: string): SidebarMode {
@@ -154,9 +173,11 @@ function ModeSwitcher({
 function NavList({
   items,
   onNavigate,
+  linkComponent: LinkComponent,
 }: {
   items: AppShellNavItem[]
   onNavigate?: () => void
+  linkComponent?: ComponentType<AppShellLinkProps>
 }) {
   return (
     <nav className="side-nav" aria-label="Модули">
@@ -171,6 +192,9 @@ function NavList({
                 <span className="side-nav__icon">{item.icon}</span>
               ) : null}
               <span className="side-nav__label">{item.label}</span>
+              {item.badge != null ? (
+                <span className="side-nav__badge">{item.badge}</span>
+              ) : null}
               {item.external ? (
                 <span
                   className="side-nav__external"
@@ -191,6 +215,25 @@ function NavList({
           )
 
           if (item.href) {
+            const onClick = () => {
+              item.onSelect?.()
+              onNavigate?.()
+            }
+            const useSoftNav = Boolean(LinkComponent) && !item.external
+            if (useSoftNav && LinkComponent) {
+              return (
+                <li key={item.id}>
+                  <LinkComponent
+                    className={className}
+                    href={item.href}
+                    aria-current={item.active ? 'page' : undefined}
+                    onClick={onClick}
+                  >
+                    {body}
+                  </LinkComponent>
+                </li>
+              )
+            }
             return (
               <li key={item.id}>
                 <a
@@ -204,10 +247,7 @@ function NavList({
                       ? `${item.label}, откроется в новой вкладке`
                       : undefined
                   }
-                  onClick={() => {
-                    item.onSelect?.()
-                    onNavigate?.()
-                  }}
+                  onClick={onClick}
                 >
                   {body}
                 </a>
@@ -252,6 +292,7 @@ export function AppShell({
   sidebarStorageKey = 'wcb_sidebar_mode',
   sidebarLabel = 'Навигация',
   className = '',
+  linkComponent,
 }: AppShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [sidebarMode, setSidebarMode] = useState<SidebarMode>('pinned')
@@ -332,7 +373,9 @@ export function AppShell({
     if (overlay) closeOverlay()
   }
 
-  const navNode = <NavList items={nav} onNavigate={onNavigate} />
+  const navNode = (
+    <NavList items={nav} onNavigate={onNavigate} linkComponent={linkComponent} />
+  )
 
   return (
     <div

@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import {
   AppShell,
   BrandLockup,
+  type AppShellLinkProps,
   type AppShellNavItem,
 } from '@/components/wcb-shell'
 import {
@@ -30,6 +31,14 @@ import {
   siteAppPath,
   writeLastSiteKey,
 } from '@/lib/site'
+
+function SoftLink({ href, className, children, onClick, ...rest }: AppShellLinkProps) {
+  return (
+    <Link href={href} className={className} onClick={onClick} {...rest}>
+      {children}
+    </Link>
+  )
+}
 
 const OFFICE_URL = (
   process.env.NEXT_PUBLIC_OFFICE_URL || 'https://office.worldcashbox.ru'
@@ -258,8 +267,10 @@ export function SitesShell({
       brand={
         <div className="sites-sidebar-brand">
           <BrandLockup
+            href={siteAppPath(siteKey)}
             subtitle={siteName}
             ariaLabel={`Sites · ${siteName}`}
+            linkComponent={SoftLink}
           />
           {siteSwitcher}
         </div>
@@ -271,6 +282,7 @@ export function SitesShell({
       sidebarStorageKey="wcb_sites_sidebar_mode"
       sidebarLabel="Навигация Sites"
       topbarEnd={<TopbarAccount />}
+      linkComponent={SoftLink}
     >
       <p className="page-lead">{meta.lead}</p>
       {children}

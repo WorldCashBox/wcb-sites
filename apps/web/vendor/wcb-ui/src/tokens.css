@@ -39,6 +39,7 @@
   --radius: 10px;
   --radius-sm: 7px;
   --font: "Onest", ui-sans-serif, system-ui, sans-serif;
+  --tracking-nums: -0.02em;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-color: ease;

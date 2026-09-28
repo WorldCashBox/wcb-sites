@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import {
   AppShell,
   BrandLockup,
+  type AppShellLinkProps,
 } from '@/components/wcb-shell'
 import { IconOffice } from '@/components/SitesIcons'
 import { TopbarAccount } from '@/components/TopbarAccount'
@@ -16,6 +17,14 @@ import {
   siteAppPath,
   writeLastSiteKey,
 } from '@/lib/site'
+
+function SoftLink({ href, className, children, onClick, ...rest }: AppShellLinkProps) {
+  return (
+    <Link href={href} className={className} onClick={onClick} {...rest}>
+      {children}
+    </Link>
+  )
+}
 
 const OFFICE_URL = (
   process.env.NEXT_PUBLIC_OFFICE_URL || 'https://office.worldcashbox.ru'
@@ -64,7 +73,12 @@ export default function SitePickerPage() {
   return (
     <AppShell
       brand={
-        <BrandLockup subtitle="Sites" ariaLabel="WorldCashbox Sites" />
+        <BrandLockup
+          href="/"
+          subtitle="Sites"
+          ariaLabel="WorldCashbox Sites"
+          linkComponent={SoftLink}
+        />
       }
       nav={[
         {
@@ -79,6 +93,7 @@ export default function SitePickerPage() {
       sidebarStorageKey="wcb_sites_sidebar_mode"
       sidebarLabel="Навигация Sites"
       topbarEnd={<TopbarAccount />}
+      linkComponent={SoftLink}
     >
       <p className="page-lead">Выберите сайт для работы в CMS</p>
       <div className="sites-stack">
