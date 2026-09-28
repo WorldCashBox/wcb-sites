@@ -37,8 +37,8 @@ Quiet internal tools. Lime brand on a warm green-black dark theme. One family (O
 
 ## Shell
 
-Shared app chrome lives here: `shell.css` + `react/AppShell` (sidebar modes Закреплено / По наведению / По кнопке, topbar, `.main` column, brand lockup). Optional `pageActions` slot and `mainWide` for list+detail workspaces. Canon is Office. Modules must not fork a second shell — fix here, sync vendor, reuse.
+Shared app chrome lives here: `shell.css` + `react/AppShell` (sidebar modes Закреплено / По наведению / По кнопке, topbar, `.main` column, brand lockup, `TopbarAccount`). Optional `pageActions` slot and `mainWide` for list+detail workspaces. Canon is Office. Modules must not fork a second shell — fix here, sync vendor, reuse.
 
 ## What stays in the app
 
-Feature screens, domain tokens (KB / board / Hub inbox), notification bell, brand image assets under `/public`.
+Feature screens, domain tokens (KB / board / Hub inbox), notification bell content, brand image assets under `/public`. Logout/session wiring and `/auth/me` fetch stay in the module; pass `displayName` into shared `TopbarAccount`.

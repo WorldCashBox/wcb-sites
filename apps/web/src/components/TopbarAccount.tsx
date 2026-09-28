@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { ThemeToggle } from '@/components/wcb-shell'
+import { TopbarAccount as SharedTopbarAccount } from '@/components/wcb-shell'
 import {
   apiFetch,
   officeLoginUrl,
@@ -17,7 +17,7 @@ type AuthMe = {
   email: string
 }
 
-/** Office-parity topbar account: theme, profile link, logout. */
+/** Loads session and renders shared `@wcb/ui` TopbarAccount. */
 export function TopbarAccount() {
   const [me, setMe] = useState<AuthMe | null>(null)
 
@@ -47,23 +47,12 @@ export function TopbarAccount() {
     )
   }
 
-  const displayName = (me?.name || me?.email || '').trim()
-
   return (
-    <>
-      <ThemeToggle storageKey="wcb_sites_theme" />
-      {displayName ? (
-        <a
-          href={`${OFFICE_URL}/profile`}
-          className="topbar-user__name"
-          title="Профиль"
-        >
-          {displayName}
-        </a>
-      ) : null}
-      <button type="button" className="btn" onClick={() => void logout()}>
-        Выйти
-      </button>
-    </>
+    <SharedTopbarAccount
+      displayName={(me?.name || me?.email || '').trim()}
+      profileHref={`${OFFICE_URL}/profile`}
+      themeStorageKey="wcb_sites_theme"
+      onLogout={() => void logout()}
+    />
   )
 }
