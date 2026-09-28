@@ -235,37 +235,39 @@ export function SitesShell({
   const siteSwitcher =
     sites.length > 0 ? (
       <div className="sites-site-switch">
-        <div className="sites-site-switch__field">
+        <div className="sites-site-switch__head">
           <span className="sites-site-switch__label">Сайт</span>
-          <Select
-            className="sites-site-switch__select"
-            value={siteKey}
-            options={siteOptions}
-            aria-label="Выбор сайта"
-            onChange={onSiteChange}
-          />
+          {sites.length > 1 ? (
+            <Link className="sites-site-switch__all" href="/?pick=1">
+              Все
+            </Link>
+          ) : null}
         </div>
-        {sites.length > 1 ? (
-          <Link className="sites-site-switch__all" href="/?pick=1">
-            Все
-          </Link>
-        ) : null}
+        <Select
+          className="sites-site-switch__select"
+          value={siteKey}
+          options={siteOptions}
+          aria-label="Выбор сайта"
+          onChange={onSiteChange}
+        />
       </div>
     ) : null
 
   return (
     <AppShell
       brand={
-        <BrandLockup
-          subtitle={siteName}
-          ariaLabel={`Sites · ${siteName}`}
-        />
+        <div className="sites-sidebar-brand">
+          <BrandLockup
+            subtitle={siteName}
+            ariaLabel={`Sites · ${siteName}`}
+          />
+          {siteSwitcher}
+        </div>
       }
       nav={nav}
       title={meta.title}
       mainWide={meta.wide}
       pageActions={pageActions}
-      topbarExtra={siteSwitcher}
       sidebarStorageKey="wcb_sites_sidebar_mode"
       sidebarLabel="Навигация Sites"
       topbarEnd={<TopbarAccount />}
