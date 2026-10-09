@@ -40,7 +40,7 @@ class Permission(StrEnum):
 
 ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
     "viewer": frozenset({Permission.READ}),
-    "manager": frozenset({Permission.READ, Permission.EDIT}),
+    "manager": frozenset({Permission.READ, Permission.EDIT, Permission.PUBLISH}),
     "admin": frozenset(
         {
             Permission.READ,
