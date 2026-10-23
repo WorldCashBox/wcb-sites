@@ -18,6 +18,8 @@ export function Field({
   multiline = false,
   type = 'text',
   disabled = false,
+  min,
+  step,
 }: {
   label: string
   value: string
@@ -25,6 +27,8 @@ export function Field({
   multiline?: boolean
   type?: string
   disabled?: boolean
+  min?: number
+  step?: number | 'any'
 }) {
   return (
     <label className="field">
@@ -42,6 +46,8 @@ export function Field({
           value={value}
           onChange={(event) => onChange(event.target.value)}
           disabled={disabled}
+          min={min}
+          step={step}
         />
       )}
     </label>

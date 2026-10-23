@@ -301,6 +301,14 @@ export function ProductsEditor() {
       setMessage('Укажите код товара перед первым сохранением.')
       return false
     }
+    if (
+      form.price !== undefined &&
+      (!Number.isFinite(form.price) || form.price < 0)
+    ) {
+      setTone('error')
+      setMessage('Цена должна быть неотрицательным числом.')
+      return false
+    }
     setBusy(true)
     setMessage('')
     try {
@@ -592,6 +600,20 @@ export function ProductsEditor() {
             options={subcategoryOptions}
             placeholder="Не указана"
             disabled={!form.category}
+          />
+          <Field
+            label="Цена"
+            type="number"
+            min={0}
+            step="any"
+            value={form.price === undefined ? '' : String(form.price)}
+            onChange={(value) => {
+              const normalized = value.trim()
+              setForm((current) => ({
+                ...current,
+                price: normalized === '' ? undefined : Number(normalized),
+              }))
+            }}
           />
           <Field
             label="Описание"
