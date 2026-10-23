@@ -35,6 +35,7 @@ from app.schemas import (
     ContentTypeOut,
     CreateBlogReleaseRequest,
     CreateCatalogReleaseRequest,
+    CreateCatalogTaxonomyRevisionRequest,
     CreateOptionalBaseRevisionRequest,
     CreateReleaseRequest,
     CreateRevisionRequest,
@@ -172,6 +173,8 @@ def _error_response(
             expected=details.get("expected"),
             actual=details.get("actual"),
             fields=details.get("fields"),
+            count=details.get("count"),
+            products=details.get("products"),
         )
     body = ErrorResponse(
         error=ErrorBody(
@@ -524,7 +527,7 @@ def get_catalog_taxonomy(
 @router.post("/sites/{site_key}/catalog/taxonomy/revisions", response_model=RevisionOut)
 def create_catalog_taxonomy_revision(
     site_key: str,
-    body: CreateOptionalBaseRevisionRequest,
+    body: CreateCatalogTaxonomyRevisionRequest,
     principal: Principal = Depends(require_edit),
     service: SitesService = Depends(sites_service),
     request_id: str = Depends(request_id_dep),
@@ -537,6 +540,7 @@ def create_catalog_taxonomy_revision(
             base_revision_id=body.base_revision_id,
             payload=body.payload,
             request_id=request_id,
+            product_changes=[change.model_dump() for change in body.product_changes],
         )
         return RevisionOut.model_validate(revision)
     except ServiceError as exc:

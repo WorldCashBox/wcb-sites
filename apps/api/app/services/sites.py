@@ -308,21 +308,288 @@ class SitesService:
         base_revision_id: uuid.UUID | None,
         payload: dict[str, Any],
         request_id: str,
+        product_changes: list[dict[str, Any]] | None = None,
     ):
-        return self._create_revision(
-            org_id=org_id,
-            site_key=site_key,
-            actor_sub=actor_sub,
-            base_revision_id=base_revision_id,
-            payload=payload,
-            request_id=request_id,
-            content_type_key=CATALOG_TAXONOMY_CONTENT_TYPE,
-            schema_version=CATALOG_TAXONOMY_SCHEMA_VERSION,
-            entry_key=CATALOG_TAXONOMY_ENTRY_KEY,
-            label="catalog.taxonomy",
-            validate_media=False,
-            allow_initial=True,
+        site = self._require_site(org_id, site_key)
+        taxonomy_type = self.content_types.get(
+            org_id,
+            site.id,
+            CATALOG_TAXONOMY_CONTENT_TYPE,
+            CATALOG_TAXONOMY_SCHEMA_VERSION,
         )
+        if taxonomy_type is None:
+            raise ServiceError(
+                404, "content_type_not_found", "catalog.taxonomy@1 is not configured"
+            )
+        taxonomy_entry = self.entries.get_by_key(
+            org_id,
+            site.id,
+            taxonomy_type.id,
+            CATALOG_TAXONOMY_ENTRY_KEY,
+            for_update=True,
+        )
+        if taxonomy_entry is None:
+            raise ServiceError(404, "entry_not_found", "Catalog taxonomy entry not found")
+
+        taxonomy_head = self.revisions.get_head(org_id, taxonomy_entry.id)
+        if taxonomy_head is not None and taxonomy_head.id != base_revision_id:
+            raise ServiceError(
+                409,
+                "revision_conflict",
+                "Catalog taxonomy was already changed",
+                details={
+                    "expected": str(base_revision_id) if base_revision_id else None,
+                    "actual": str(taxonomy_head.id),
+                },
+            )
+        if taxonomy_head is None and base_revision_id is not None:
+            raise ServiceError(
+                409,
+                "revision_conflict",
+                "Catalog taxonomy has no current revision",
+                details={"expected": str(base_revision_id), "actual": None},
+            )
+
+        schema_errors = validate_payload(taxonomy_type.json_schema, payload)
+        if schema_errors:
+            raise ServiceError(
+                422,
+                "schema_validation_failed",
+                "Payload failed schema validation",
+                details={"fields": schema_errors},
+            )
+        taxonomy_pairs = self._taxonomy_category_pairs(payload)
+
+        product_type = self.content_types.get(
+            org_id, site.id, PRODUCT_CONTENT_TYPE, PRODUCT_SCHEMA_VERSION
+        )
+        if product_type is None:
+            raise ServiceError(404, "content_type_not_found", "product@1 is not configured")
+        product_entries = list(
+            self.db.scalars(
+                select(Entry)
+                .where(
+                    Entry.org_id == org_id,
+                    Entry.site_id == site.id,
+                    Entry.content_type_id == product_type.id,
+                    Entry.archived_at.is_(None),
+                )
+                .order_by(Entry.entry_key.asc())
+                .with_for_update()
+            ).all()
+        )
+
+        product_heads: dict[str, tuple[Entry, Any]] = {}
+        for entry in product_entries:
+            head = self.revisions.get_head(org_id, entry.id)
+            if head is None:
+                raise ServiceError(
+                    422,
+                    "catalog_product_revision_required",
+                    f"Product entry {entry.entry_key} has no revision",
+                )
+            product_id = head.payload.get("id")
+            if not isinstance(product_id, str) or not PRODUCT_ID_RE.fullmatch(product_id):
+                raise ServiceError(
+                    422, "catalog_product_key_mismatch", "Product payload id is invalid"
+                )
+            if entry.entry_key != f"product:{product_id}" or product_id in product_heads:
+                raise ServiceError(
+                    422,
+                    "catalog_product_key_mismatch",
+                    "Product entry_key must match a unique payload.id",
+                )
+            product_heads[product_id] = (entry, head)
+
+        changes_by_id: dict[str, dict[str, Any]] = {}
+        for change in product_changes or []:
+            product_id = change.get("product_id")
+            if not isinstance(product_id, str) or not PRODUCT_ID_RE.fullmatch(product_id):
+                raise ServiceError(422, "product_id_invalid", "Product id is invalid")
+            if product_id in changes_by_id:
+                raise ServiceError(
+                    422,
+                    "catalog_product_change_duplicate",
+                    "A product can only be changed once per taxonomy save",
+                    details={"product_id": product_id},
+                )
+            current = product_heads.get(product_id)
+            if current is None:
+                raise ServiceError(
+                    404,
+                    "entry_not_found",
+                    f"Product {product_id} was not found or is already archived",
+                )
+            _, head = current
+            expected_revision_id = change.get("expected_revision_id")
+            if head.id != expected_revision_id:
+                raise ServiceError(
+                    409,
+                    "revision_conflict",
+                    f"Product {product_id} was already changed",
+                    details={
+                        "expected": str(expected_revision_id)
+                        if expected_revision_id
+                        else None,
+                        "actual": str(head.id),
+                    },
+                )
+            changes_by_id[product_id] = change
+
+        revisions_to_create: list[tuple[Entry, Any, dict[str, Any]]] = []
+        entries_to_archive: list[tuple[Entry, Any]] = []
+        for product_id, change in changes_by_id.items():
+            entry, head = product_heads[product_id]
+            current_pair = (
+                head.payload.get("category"),
+                head.payload.get("subcategory"),
+            )
+            if current_pair in taxonomy_pairs:
+                raise ServiceError(
+                    422,
+                    "catalog_product_not_affected",
+                    f"Product {product_id} still has a category in the new taxonomy",
+                    details={"product_id": product_id},
+                )
+
+            action = change.get("action")
+            if action == "archive":
+                if change.get("category") is not None or change.get("subcategory") is not None:
+                    raise ServiceError(
+                        422,
+                        "catalog_product_change_invalid",
+                        "Archived products must not include a replacement category",
+                        details={"product_id": product_id},
+                    )
+                entries_to_archive.append((entry, head))
+                continue
+
+            if action != "reassign":
+                raise ServiceError(
+                    422,
+                    "catalog_product_change_invalid",
+                    "Product action must be reassign or archive",
+                    details={"product_id": product_id},
+                )
+            category = change.get("category")
+            subcategory = change.get("subcategory")
+            if not isinstance(category, str) or (category, subcategory) not in taxonomy_pairs:
+                raise ServiceError(
+                    422,
+                    "catalog_taxonomy_target_invalid",
+                    "Replacement category or subcategory is missing from the new taxonomy",
+                    details={"product_id": product_id},
+                )
+            new_payload = copy.deepcopy(head.payload)
+            new_payload["category"] = category
+            if subcategory is None:
+                new_payload.pop("subcategory", None)
+            else:
+                new_payload["subcategory"] = subcategory
+            product_schema_errors = validate_payload(product_type.json_schema, new_payload)
+            if product_schema_errors:
+                raise ServiceError(
+                    422,
+                    "schema_validation_failed",
+                    "Updated product failed schema validation",
+                    details={"fields": product_schema_errors, "product_id": product_id},
+                )
+            self._assert_media_refs(org_id, site.id, new_payload)
+            revisions_to_create.append((entry, head, new_payload))
+
+        archived_ids = {head.payload["id"] for _, head in entries_to_archive}
+        replacement_payloads = {
+            head.payload["id"]: new_payload
+            for _, head, new_payload in revisions_to_create
+        }
+        taxonomy_mismatches: list[dict[str, Any]] = []
+        for product_id, (_, head) in product_heads.items():
+            if product_id in archived_ids:
+                continue
+            final_payload = replacement_payloads.get(product_id, head.payload)
+            category = final_payload.get("category")
+            subcategory = final_payload.get("subcategory")
+            if not isinstance(category, str) or (category, subcategory) not in taxonomy_pairs:
+                taxonomy_mismatches.append(
+                    {
+                        "product_id": product_id,
+                        "product_name": final_payload.get("name"),
+                        "category": category,
+                        "subcategory": subcategory,
+                    }
+                )
+        if taxonomy_mismatches:
+            raise ServiceError(
+                422,
+                "catalog_taxonomy_mismatch",
+                "Some products still refer to a category or subcategory missing from the current taxonomy",
+                details={
+                    "count": len(taxonomy_mismatches),
+                    "products": taxonomy_mismatches[:20],
+                },
+            )
+
+        created_product_revisions = []
+        try:
+            _, _, _, taxonomy_revision = self._create_revision_for_resolved_entry(
+                org_id=org_id,
+                site=site,
+                content_type=taxonomy_type,
+                entry=taxonomy_entry,
+                actor_sub=actor_sub,
+                base_revision_id=base_revision_id,
+                payload=payload,
+                request_id=request_id,
+                label="catalog.taxonomy",
+                allow_initial=True,
+                commit=False,
+            )
+            for entry, head, new_payload in revisions_to_create:
+                _, _, _, revision = self._create_revision_for_resolved_entry(
+                    org_id=org_id,
+                    site=site,
+                    content_type=product_type,
+                    entry=entry,
+                    actor_sub=actor_sub,
+                    base_revision_id=head.id,
+                    payload=new_payload,
+                    request_id=request_id,
+                    label="product",
+                    validate_media=True,
+                    allow_initial=True,
+                    commit=False,
+                )
+                created_product_revisions.append(revision)
+
+            now = datetime.now(timezone.utc)
+            for entry, head in entries_to_archive:
+                locked = self.entries.lock_by_id(org_id, entry.id)
+                if locked is None or locked.archived_at is not None:
+                    raise ServiceError(404, "entry_not_found", "Product entry not found")
+                locked.archived_at = now
+                self.audit.create(
+                    org_id=org_id,
+                    site_id=site.id,
+                    actor_sub=actor_sub,
+                    action="entry.archive",
+                    entity_type="entry",
+                    entity_id=str(locked.id),
+                    result="success",
+                    request_id=request_id,
+                    metadata={
+                        "entry_key": locked.entry_key,
+                        "revision_id": str(head.id),
+                        "reason": "catalog_taxonomy_migration",
+                    },
+                )
+            self.db.commit()
+            self.db.refresh(taxonomy_revision)
+            for revision in created_product_revisions:
+                self.db.refresh(revision)
+        except Exception:
+            self.db.rollback()
+            raise
+        return site, taxonomy_type, taxonomy_entry, taxonomy_revision
 
     def list_products(self, org_id: str, site_key: str):
         site = self._require_site(org_id, site_key)
@@ -1369,7 +1636,7 @@ class SitesService:
         self, *, org_id: str, site, content_type, entry, actor_sub: str,
         base_revision_id: uuid.UUID | None, payload: dict[str, Any],
         request_id: str, label: str, validate_media: bool = False,
-        allow_initial: bool = False,
+        allow_initial: bool = False, commit: bool = True,
     ):
         errors = validate_payload(content_type.json_schema, payload)
         if errors:
@@ -1441,8 +1708,9 @@ class SitesService:
                     "payload_checksum": checksum,
                 },
             )
-            self.db.commit()
-            self.db.refresh(revision)
+            if commit:
+                self.db.commit()
+                self.db.refresh(revision)
         except IntegrityError:
             self.db.rollback()
             actual = self.revisions.get_head(org_id, locked_entry.id)
@@ -1730,6 +1998,8 @@ class SitesService:
             ).all()
         )
         product_ids: set[str] = set()
+        taxonomy_mismatches: list[dict[str, Any]] = []
+        product_heads: list[tuple[Entry, Any]] = []
         for entry in product_entries:
             head = self.revisions.get_head(org_id, entry.id)
             if head is None:
@@ -1753,17 +2023,27 @@ class SitesService:
             category = head.payload.get("category")
             subcategory = head.payload.get("subcategory")
             if not isinstance(category, str) or (category, subcategory) not in taxonomy_pairs:
-                raise ServiceError(
-                    422,
-                    "catalog_taxonomy_mismatch",
-                    "Product category/subcategory must exist in taxonomy head",
-                    details={
+                taxonomy_mismatches.append(
+                    {
                         "product_id": payload_id,
+                        "product_name": head.payload.get("name"),
                         "category": category,
                         "subcategory": subcategory,
-                    },
+                    }
                 )
             product_ids.add(payload_id)
+            product_heads.append((entry, head))
+        if taxonomy_mismatches:
+            raise ServiceError(
+                422,
+                "catalog_taxonomy_mismatch",
+                "Some products refer to a category or subcategory missing from the current taxonomy",
+                details={
+                    "count": len(taxonomy_mismatches),
+                    "products": taxonomy_mismatches[:20],
+                },
+            )
+        for entry, head in product_heads:
             resolved.append(
                 self._resolve_current_release_revision(
                     org_id, site.id, product_type, entry, head.id

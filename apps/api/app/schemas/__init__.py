@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -11,6 +11,8 @@ class ErrorDetails(BaseModel):
     expected: str | None = None
     actual: str | None = None
     fields: list[dict[str, str]] | None = None
+    count: int | None = None
+    products: list[dict[str, Any]] | None = None
 
 
 class ErrorBody(BaseModel):
@@ -95,6 +97,24 @@ class CreateRevisionRequest(BaseModel):
 class CreateOptionalBaseRevisionRequest(BaseModel):
     base_revision_id: uuid.UUID | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class CatalogProductTaxonomyChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    product_id: str
+    expected_revision_id: uuid.UUID
+    action: Literal["reassign", "archive"]
+    category: str | None = None
+    subcategory: str | None = None
+
+
+class CreateCatalogTaxonomyRevisionRequest(BaseModel):
+    base_revision_id: uuid.UUID | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
+    product_changes: list[CatalogProductTaxonomyChange] = Field(
+        default_factory=list, max_length=10000
+    )
 
 
 class ArchiveEntryRequest(BaseModel):

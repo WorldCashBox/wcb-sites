@@ -48,6 +48,8 @@ def create_app() -> FastAPI:
                     expected=raw_details.get("expected"),
                     actual=raw_details.get("actual"),
                     fields=raw_details.get("fields"),
+                    count=raw_details.get("count"),
+                    products=raw_details.get("products"),
                 )
         elif isinstance(exc.detail, str):
             message = exc.detail

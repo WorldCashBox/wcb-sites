@@ -53,6 +53,13 @@ export type ApiError = {
       expected?: string
       actual?: string
       fields?: Array<{ path: string; message: string }>
+      count?: number
+      products?: Array<{
+        product_id: string
+        product_name?: string | null
+        category?: string | null
+        subcategory?: string | null
+      }>
     }
   }
 }

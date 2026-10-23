@@ -1,6 +1,6 @@
 'use client'
 
-import { FormEvent, useEffect, useState } from 'react'
+import { FormEvent, useEffect, useRef, useState } from 'react'
 import { ApiError, apiFetch } from '@/lib/api'
 import { useActiveSite } from '@/components/ActiveSite'
 import { siteApiPath } from '@/lib/site'
@@ -22,6 +22,102 @@ type Entry = {
   id: string
   entry_key: string
   current_revision: Revision | null
+}
+type ProductPayload = {
+  id: string
+  name: string
+  category: string
+  subcategory?: string
+}
+type ProductEntry = {
+  id: string
+  entry_key: string
+  current_revision: {
+    id: string
+    number: number
+    payload: ProductPayload
+  } | null
+}
+type ProductChange =
+  | {
+      product_id: string
+      expected_revision_id: string
+      action: 'reassign'
+      category: string
+      subcategory?: string
+    }
+  | {
+      product_id: string
+      expected_revision_id: string
+      action: 'archive'
+    }
+type AffectedProduct = { entry: ProductEntry; payload: ProductPayload }
+type PendingRemoval =
+  | {
+      kind: 'category'
+      category: Category
+      affected: AffectedProduct[]
+    }
+  | {
+      kind: 'subcategory'
+      category: Category
+      subcategory: Subcategory
+      affected: AffectedProduct[]
+    }
+  | {
+      kind: 'orphaned'
+      affected: AffectedProduct[]
+    }
+type RemovalPlan = {
+  action: 'reassign' | 'archive' | null
+  categoryId: string
+  subcategoryId: string
+}
+
+function formatCount(count: number, one: string, few: string, many: string) {
+  const lastTwo = count % 100
+  const last = count % 10
+  const noun =
+    lastTwo >= 11 && lastTwo <= 14
+      ? many
+      : last === 1
+        ? one
+        : last >= 2 && last <= 4
+          ? few
+          : many
+  return `${count} ${noun}`
+}
+
+function formatProductCount(count: number) {
+  return formatCount(count, 'товар', 'товара', 'товаров')
+}
+
+function formatProductCountInGenitive(count: number) {
+  if (count === 1) return 'одного товара'
+  const lastTwo = count % 100
+  const last = count % 10
+  const noun =
+    lastTwo >= 11 && lastTwo <= 14
+      ? 'товаров'
+      : last === 1
+        ? 'товара'
+        : 'товаров'
+  return `${count} ${noun}`
+}
+
+function removalGroupKey(target: PendingRemoval, payload: ProductPayload): string {
+  if (target.kind === 'subcategory') return target.subcategory.id
+  if (target.kind === 'category') return payload.subcategory || '__none__'
+  return `${payload.category}\u0000${payload.subcategory || '__none__'}`
+}
+
+function productHasTaxonomy(payload: ProductPayload, categories: Category[]) {
+  const category = categories.find((item) => item.id === payload.category)
+  if (!category) return false
+  return (
+    !payload.subcategory ||
+    category.subcategories.some((item) => item.id === payload.subcategory)
+  )
 }
 
 function emptyCategory(order: number): Category {
@@ -50,12 +146,296 @@ function ensureIds(categories: Category[]): Category[] {
   })
 }
 
+function CategoryRemovalDialog({
+  target,
+  categories,
+  onCancel,
+  onConfirm,
+}: {
+  target: PendingRemoval
+  categories: Category[]
+  onCancel: () => void
+  onConfirm: (plans: Record<string, RemovalPlan>) => void
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const destinationCategories = categories.filter(
+    (category) =>
+      target.kind !== 'category' || category.id !== target.category.id,
+  )
+  const groups = target.affected.reduce<
+    Array<{ key: string; label: string; products: AffectedProduct[] }>
+  >((result, affected) => {
+    const key = removalGroupKey(target, affected.payload)
+    let group = result.find((item) => item.key === key)
+    if (!group) {
+      const productPayload = affected.payload
+      const sourceCategory =
+        target.kind === 'orphaned'
+          ? categories.find((item) => item.id === productPayload.category)
+          : target.category
+      const sourceSubcategory = sourceCategory?.subcategories.find(
+        (item) => item.id === productPayload.subcategory,
+      )
+      group = {
+        key,
+        label:
+          target.kind === 'subcategory'
+            ? target.subcategory.name
+            : target.kind === 'orphaned'
+              ? `Категория «${sourceCategory?.name || productPayload.category}», ${productPayload.subcategory ? `подкатегория «${sourceSubcategory?.name || productPayload.subcategory}»` : 'без подкатегории'}`
+              : key === '__none__'
+                ? 'Без подкатегории'
+                : sourceSubcategory?.name || `Подкатегория «${key}»`,
+        products: [],
+      }
+      result.push(group)
+    }
+    group.products.push(affected)
+    return result
+  }, [])
+  const [plans, setPlans] = useState<Record<string, RemovalPlan>>(() => {
+    return Object.fromEntries(
+      groups.map((group) => [
+        group.key,
+        {
+          action: null,
+          categoryId: '',
+          subcategoryId: '',
+        },
+      ]),
+    )
+  })
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (dialog && !dialog.open) dialog.showModal()
+    return () => {
+      if (dialog?.open) dialog.close()
+    }
+  }, [])
+
+  function updatePlan(key: string, patch: Partial<RemovalPlan>) {
+    setPlans((current) => ({
+      ...current,
+      [key]: { ...current[key], ...patch },
+    }))
+  }
+
+  function confirm() {
+    const canConfirmEveryGroup = groups.every((group) => {
+      const plan = plans[group.key]
+      return (
+        plan?.action === 'archive' ||
+        (plan?.action === 'reassign' &&
+          destinationCategories.some(
+            (category) => category.id === plan.categoryId,
+          ))
+      )
+    })
+    if (!canConfirmEveryGroup) return
+    onConfirm(plans)
+  }
+
+  const title =
+    target.kind === 'category'
+      ? `Удалить категорию «${target.category.name}»?`
+      : target.kind === 'subcategory'
+        ? `Удалить подкатегорию «${target.subcategory.name}»?`
+        : 'Исправить привязки товаров'
+  const archivedCount = groups.reduce(
+    (count, group) =>
+      count +
+      (plans[group.key]?.action === 'archive'
+        ? group.products.length
+        : 0),
+    0,
+  )
+  const reassignedCount = groups.reduce(
+    (count, group) =>
+      count +
+      (plans[group.key]?.action === 'reassign' &&
+      destinationCategories.some(
+        (category) => category.id === plans[group.key]?.categoryId,
+      )
+        ? group.products.length
+        : 0),
+    0,
+  )
+  const pendingCount = target.affected.length - archivedCount - reassignedCount
+  const destructiveConfirmation =
+    target.kind !== 'orphaned' || archivedCount > 0
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="sites-migration-dialog"
+      aria-labelledby="taxonomy-removal-title"
+      aria-describedby="taxonomy-removal-description"
+      onCancel={(event) => {
+        event.preventDefault()
+        onCancel()
+      }}
+    >
+      <div className="sites-migration-dialog__content">
+        <h2 id="taxonomy-removal-title" className="section-title">
+          {title}
+        </h2>
+        <p id="taxonomy-removal-description" className="muted">
+          {target.kind === 'orphaned'
+            ? `У ${formatProductCountInGenitive(target.affected.length)} указана категория или подкатегория, которой нет в дереве.`
+            : target.affected.length > 0
+              ? `Найдено ${formatProductCount(target.affected.length)}. Выберите действие для каждой группы. При сохранении изменения дерева категорий и товаров попадут в один черновик.`
+              : 'Связанных товаров нет. Изменение останется в черновике до сохранения.'}
+        </p>
+        {groups.map((group, index) => {
+          const plan = plans[group.key]
+          const selectedCategory = destinationCategories.find(
+            (category) => category.id === plan?.categoryId,
+          )
+          const destinationSubcategories = selectedCategory
+            ? selectedCategory.subcategories.filter((subcategory) => {
+                if (target.kind !== 'subcategory') return true
+                return (
+                  selectedCategory.id !== target.category.id ||
+                  subcategory.id !== target.subcategory.id
+                )
+              })
+            : []
+          return (
+            <fieldset className="sites-fieldset" key={group.key}>
+              <legend>
+                {group.label} ({formatProductCount(group.products.length)})
+              </legend>
+              <div className="sites-migration-dialog__products">
+                {group.products.slice(0, 4).map(({ payload }) => (
+                  <span key={payload.id}>{payload.name || payload.id}</span>
+                ))}
+                {group.products.length > 4 ? (
+                  <span>и ещё {formatProductCount(group.products.length - 4)}</span>
+                ) : null}
+              </div>
+              <label className="sites-migration-choice">
+                <input
+                  type="radio"
+                  name={`taxonomy-action-${index}`}
+                  checked={plan?.action === 'reassign'}
+                  onChange={() => updatePlan(group.key, { action: 'reassign' })}
+                />
+                <span>Переназначить товары</span>
+              </label>
+              <div className="sites-migration-dialog__fields">
+                <label className="field">
+                  Категория назначения
+                  <select
+                    value={plan?.categoryId || ''}
+                    disabled={plan?.action !== 'reassign'}
+                    onChange={(event) =>
+                      updatePlan(group.key, {
+                        categoryId: event.target.value,
+                        subcategoryId: '',
+                      })
+                    }
+                  >
+                    <option value="">Выберите категорию</option>
+                    {destinationCategories.map((category) => (
+                      <option key={category.id} value={category.id}>
+                        {category.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  Подкатегория назначения
+                  <select
+                    value={plan?.subcategoryId || ''}
+                    disabled={
+                      plan?.action !== 'reassign' ||
+                      destinationSubcategories.length === 0
+                    }
+                    onChange={(event) =>
+                      updatePlan(group.key, {
+                        subcategoryId: event.target.value,
+                      })
+                    }
+                  >
+                    <option value="">Без подкатегории</option>
+                    {destinationSubcategories.map((subcategory) => (
+                      <option key={subcategory.id} value={subcategory.id}>
+                        {subcategory.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <label className="sites-migration-choice">
+                <input
+                  type="radio"
+                  name={`taxonomy-action-${index}`}
+                  checked={plan?.action === 'archive'}
+                  onChange={() => updatePlan(group.key, { action: 'archive' })}
+                />
+                <span>Отправить эти товары в архив</span>
+              </label>
+            </fieldset>
+          )
+        })}
+        {groups.length > 0 ? (
+          <StatusBanner tone="warning">
+            К переназначению: {formatProductCount(reassignedCount)}. В архив:{' '}
+            {formatProductCount(archivedCount)}. Осталось выбрать действие:{' '}
+            {formatProductCount(pendingCount)}. Товары, выбранные для архива, не
+            попадут в следующие публикации каталога.
+          </StatusBanner>
+        ) : null}
+        <div className="sites-actions sites-migration-dialog__actions">
+          <button type="button" className="btn btn-ghost" onClick={onCancel}>
+            Отмена
+          </button>
+          <button
+            type="button"
+            className={`btn ${
+              destructiveConfirmation ? 'btn-danger-solid' : 'btn-primary'
+            }`}
+            onClick={confirm}
+            disabled={groups.some(
+              (group) => {
+                const plan = plans[group.key]
+                return (
+                  !plan ||
+                  plan.action === null ||
+                  (plan.action === 'reassign' &&
+                    !destinationCategories.some(
+                      (category) => category.id === plan.categoryId,
+                    ))
+                )
+              },
+            )}
+          >
+            {groups.length > 0
+              ? 'Подтвердить действия'
+              : target.kind === 'subcategory'
+                ? 'Удалить подкатегорию'
+                : 'Удалить категорию'}
+          </button>
+        </div>
+      </div>
+    </dialog>
+  )
+}
+
 export function TaxonomyEditor() {
   const { siteKey } = useActiveSite()
   const { register, unregister } = useEditorChrome()
   const [entry, setEntry] = useState<Entry | null>(null)
   const [categories, setCategories] = useState<Category[]>([])
   const [baseline, setBaseline] = useState<Category[]>([])
+  const [products, setProducts] = useState<ProductEntry[]>([])
+  const [productChanges, setProductChanges] = useState<
+    Record<string, ProductChange>
+  >({})
+  const [pendingRemoval, setPendingRemoval] = useState<PendingRemoval | null>(
+    null,
+  )
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -75,13 +455,18 @@ export function TaxonomyEditor() {
 
   const dirty =
     JSON.stringify(categories) !== JSON.stringify(baseline) ||
+    Object.keys(productChanges).length > 0 ||
     (showRaw && raw !== JSON.stringify({ categories: baseline }, null, 2))
 
   async function load(preferId?: string) {
-    const loaded = await apiFetch<Entry>(
-      siteApiPath(siteKey, '/catalog/taxonomy'),
-    )
+    const [loaded, loadedProducts] = await Promise.all([
+      apiFetch<Entry>(siteApiPath(siteKey, '/catalog/taxonomy')),
+      apiFetch<ProductEntry[]>(siteApiPath(siteKey, '/products')),
+    ])
     setEntry(loaded)
+    setProducts(loadedProducts)
+    setProductChanges({})
+    setPendingRemoval(null)
     const payload = loaded.current_revision?.payload || { categories: [] }
     const sorted = [...payload.categories].sort((a, b) => a.order - b.order)
     setCategories(sorted)
@@ -122,15 +507,32 @@ export function TaxonomyEditor() {
     const next = emptyCategory(categories.length)
     setCategories((current) => [...current, next])
     setSelectedId('__new__')
-    setMessage('Новая категория. Укажите название — код создастся сам.')
+    setMessage('Укажите название категории. Код заполнится автоматически.')
     setTone('info')
     setSavedFlash(false)
   }
 
   function removeCategory(id: string) {
-    if (!window.confirm('Удалить категорию из черновика?')) return
+    const category = categories.find((item) => item.id === id)
+    if (!category) return
+    if (categories.length <= 1) {
+      setTone('warning')
+      setMessage('В дереве каталога должна остаться хотя бы одна категория.')
+      return
+    }
+    const affected = products.flatMap((product) => {
+      const payload = product.current_revision?.payload
+      return payload?.category === id ? [{ entry: product, payload }] : []
+    })
+    setPendingRemoval({ kind: 'category', category, affected })
+    setMessage('')
+  }
+
+  function applyCategoryRemoval(id: string) {
     setCategories((current) => current.filter((item) => item.id !== id))
-    if (selectedId === id) setSelectedId(null)
+    if (selectedId === id) {
+      setSelectedId(categories.find((item) => item.id !== id)?.id || null)
+    }
     setSavedFlash(false)
   }
 
@@ -167,15 +569,105 @@ export function TaxonomyEditor() {
     updateSelected({ subcategories })
   }
 
-  function removeSub(index: number) {
-    if (!selected) return
-    updateSelected({
-      subcategories: selected.subcategories.filter((_, i) => i !== index),
+  function removeSub(categoryId: string, subcategoryId: string) {
+    const category = categories.find((item) => item.id === categoryId)
+    const subcategory = category?.subcategories.find(
+      (item) => item.id === subcategoryId,
+    )
+    if (!category || !subcategory) return
+    const affected = products.flatMap((product) => {
+      const payload = product.current_revision?.payload
+      return payload?.category === categoryId &&
+        payload.subcategory === subcategoryId
+        ? [{ entry: product, payload }]
+        : []
     })
+    setPendingRemoval({ kind: 'subcategory', category, subcategory, affected })
+    setMessage('')
+  }
+
+  function applySubcategoryRemoval(categoryId: string, subcategoryId: string) {
+    setCategories((current) =>
+      current.map((category) =>
+        category.id === categoryId
+          ? {
+              ...category,
+              subcategories: category.subcategories.filter(
+                (item) => item.id !== subcategoryId,
+              ),
+            }
+          : category,
+      ),
+    )
+    setSavedFlash(false)
+  }
+
+  function completeRemoval(plans: Record<string, RemovalPlan>) {
+    if (!pendingRemoval) return
+    const target = pendingRemoval
+    const nextChanges = { ...productChanges }
+    for (const { entry: product, payload } of target.affected) {
+      const revision = product.current_revision
+      if (!revision) continue
+      const plan = plans[removalGroupKey(target, payload)]
+      if (!plan || !plan.action) continue
+      nextChanges[payload.id] =
+        plan.action === 'archive'
+          ? {
+              product_id: payload.id,
+              expected_revision_id: revision.id,
+              action: 'archive',
+            }
+          : {
+              product_id: payload.id,
+              expected_revision_id: revision.id,
+              action: 'reassign',
+              category: plan.categoryId,
+              ...(plan.subcategoryId
+                ? { subcategory: plan.subcategoryId }
+                : {}),
+            }
+    }
+    setProductChanges(nextChanges)
+    if (target.kind === 'category') {
+      applyCategoryRemoval(target.category.id)
+    } else if (target.kind === 'subcategory') {
+      applySubcategoryRemoval(
+        target.category.id,
+        target.subcategory.id,
+      )
+    }
+    setPendingRemoval(null)
+    const stagedChange =
+      target.kind === 'category'
+        ? 'Категория удалена из дерева черновика'
+        : target.kind === 'subcategory'
+          ? 'Подкатегория удалена из дерева черновика'
+          : 'Изменения для товаров подготовлены'
+    const archivedCount = target.affected.filter(
+      ({ payload }) =>
+        plans[removalGroupKey(target, payload)]?.action === 'archive',
+    ).length
+    const reassignedCount = target.affected.length - archivedCount
+    setTone(archivedCount > 0 ? 'warning' : 'info')
+    const plannedActions = [
+      reassignedCount > 0
+        ? `переназначим ${formatProductCount(reassignedCount)}`
+        : '',
+      archivedCount > 0
+        ? `отправим в архив ${formatProductCount(archivedCount)}`
+        : '',
+    ].filter(Boolean)
+    setMessage(
+      target.affected.length === 0
+        ? `${stagedChange}. Сохраните черновик, чтобы применить изменение.`
+        : `${stagedChange}. При сохранении ${plannedActions.join(' и ')}.`,
+    )
   }
 
   async function saveDraft() {
     if (busy) return false
+    const changes = Object.values(productChanges)
     setBusy(true)
     setMessage('')
     try {
@@ -206,6 +698,7 @@ export function TaxonomyEditor() {
           body: JSON.stringify({
             base_revision_id: entry?.current_revision?.id || null,
             payload,
+            product_changes: changes,
           }),
         },
       )
@@ -217,7 +710,18 @@ export function TaxonomyEditor() {
       setTone('success')
       setSavedFlash(true)
       setMessage(
-        `Категории сохранены (черновик #${revision.number}). Опубликуйте каталог, чтобы увидеть на сайте.`,
+        [
+          `Черновик #${revision.number} сохранён.`,
+          changes.filter((change) => change.action === 'reassign').length
+            ? `Переназначено ${formatProductCount(changes.filter((change) => change.action === 'reassign').length)}.`
+            : '',
+          changes.filter((change) => change.action === 'archive').length
+            ? `В архив отправлено ${formatProductCount(changes.filter((change) => change.action === 'archive').length)}.`
+            : '',
+          'Опубликуйте каталог и попросите оператора закрепить новую версию, чтобы изменения появились на сайте.',
+        ]
+          .filter(Boolean)
+          .join(' '),
       )
       return true
     } catch (error) {
@@ -236,6 +740,19 @@ export function TaxonomyEditor() {
       } else if (error instanceof SyntaxError) {
         setTone('error')
         setMessage('Некорректный JSON.')
+      } else if (err.body?.error?.code === 'catalog_taxonomy_mismatch') {
+        const count = err.body.error.details?.count
+        setTone('error')
+        setMessage(
+            `Исправьте привязки товаров. Нажмите «Исправить привязки», выберите для каждой группы действующую категорию и при необходимости подкатегорию или отправьте товары в архив.${typeof count === 'number' ? ` Осталось: ${formatProductCount(count)}.` : ''}`,
+        )
+      } else if (
+        err.body?.error?.code === 'catalog_taxonomy_target_invalid'
+      ) {
+        setTone('error')
+        setMessage(
+          'Категория назначения изменилась. Обновите дерево и выберите категорию для переноса заново.',
+        )
       } else {
         setTone('error')
         setMessage(err.body?.error?.message || err.message)
@@ -264,14 +781,71 @@ export function TaxonomyEditor() {
   }
 
   const sorted = [...categories].sort((a, b) => a.order - b.order)
+  const reassignedCount = Object.values(productChanges).filter(
+    (change) => change.action === 'reassign',
+  ).length
+  const archivedCount = Object.values(productChanges).filter(
+    (change) => change.action === 'archive',
+  ).length
+  const stagedProductActions = [
+    reassignedCount > 0
+      ? `переназначим ${formatProductCount(reassignedCount)}`
+      : '',
+    archivedCount > 0
+      ? `отправим в архив ${formatProductCount(archivedCount)}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' и ')
+  const unresolvedProducts = products.flatMap((product) => {
+    const payload = product.current_revision?.payload
+    if (!payload) return []
+    const change = productChanges[payload.id]
+    if (change?.action === 'archive') return []
+    const effectivePayload =
+      change?.action === 'reassign'
+        ? {
+            ...payload,
+            category: change.category,
+            subcategory: change.subcategory,
+          }
+        : payload
+    return productHasTaxonomy(effectivePayload, categories)
+      ? []
+      : [{ entry: product, payload }]
+  })
 
   return (
     <Panel
       title="Категории"
-      lead="Дерево каталога. Сохранение — черновик; на сайт — через Публикацию."
+      lead="Сохранение создаёт черновик. Публикация выпускает новую версию каталога. Чтобы изменения появились на сайте, попросите оператора закрепить эту версию."
       headingId="taxonomy-heading"
     >
       {message ? <StatusBanner tone={tone}>{message}</StatusBanner> : null}
+      {reassignedCount + archivedCount > 0 ? (
+        <StatusBanner tone="warning">
+          При сохранении {stagedProductActions}. Изменения дерева категорий и
+          товаров попадут в один черновик.
+        </StatusBanner>
+      ) : null}
+      {unresolvedProducts.length > 0 && !showRaw ? (
+        <StatusBanner tone="warning">
+          У {formatProductCountInGenitive(unresolvedProducts.length)} нет
+          действующей категории или подкатегории.{' '}
+          <button
+            type="button"
+            className="btn"
+            onClick={() =>
+              setPendingRemoval({
+                kind: 'orphaned',
+                affected: unresolvedProducts,
+              })
+            }
+          >
+            Исправить привязки
+          </button>
+        </StatusBanner>
+      ) : null}
       <div className="sites-toolbar">
         <button type="button" className="btn" onClick={addCategory}>
           Новая категория
@@ -330,7 +904,12 @@ export function TaxonomyEditor() {
                   >
                     <strong>{item.name || 'Без названия'}</strong>
                     <div className="sites-picker__meta">
-                      {item.subcategories.length} подкатегорий
+                      {formatCount(
+                        item.subcategories.length,
+                        'подкатегория',
+                        'подкатегории',
+                        'подкатегорий',
+                      )}
                     </div>
                   </button>
                   {item.id ? (
@@ -354,6 +933,7 @@ export function TaxonomyEditor() {
                       <button
                         type="button"
                         className="btn btn-danger"
+                        aria-label={`Удалить категорию ${item.name}`}
                         onClick={() => removeCategory(item.id)}
                       >
                         ×
@@ -396,7 +976,7 @@ export function TaxonomyEditor() {
                         <button
                           type="button"
                           className="btn btn-danger"
-                          onClick={() => removeSub(index)}
+                          onClick={() => removeSub(selected.id, sub.id)}
                         >
                           Удалить
                         </button>
@@ -440,6 +1020,21 @@ export function TaxonomyEditor() {
           </div>
         </form>
       )}
+      {pendingRemoval ? (
+        <CategoryRemovalDialog
+          key={
+            pendingRemoval.kind === 'category'
+              ? `category:${pendingRemoval.category.id}`
+              : pendingRemoval.kind === 'subcategory'
+                ? `subcategory:${pendingRemoval.category.id}:${pendingRemoval.subcategory.id}`
+                : 'orphaned'
+          }
+          target={pendingRemoval}
+          categories={categories}
+          onCancel={() => setPendingRemoval(null)}
+          onConfirm={completeRemoval}
+        />
+      ) : null}
     </Panel>
   )
 }

@@ -7,6 +7,36 @@ from app.security import load_catalog_taxonomy_schema, load_product_schema, vali
 from tests.conftest import auth_header, make_token
 
 
+def _taxonomy(client, headers, payload, *, base_revision_id=None, product_changes=None):
+    return client.post(
+        "/api/v1/sites/worldcashbox/catalog/taxonomy/revisions",
+        headers=headers,
+        json={
+            "base_revision_id": base_revision_id,
+            "payload": payload,
+            "product_changes": product_changes or [],
+        },
+    )
+
+
+def _product(client, headers, product_id, category, subcategory=None):
+    payload = {
+        "id": product_id,
+        "name": product_id,
+        "category": category,
+        "description": "description",
+        "features": [],
+        "gallery": [],
+    }
+    if subcategory:
+        payload["subcategory"] = subcategory
+    return client.post(
+        "/api/v1/sites/worldcashbox/products",
+        headers=headers,
+        json={"base_revision_id": None, "payload": payload},
+    )
+
+
 def test_catalog_taxonomy_schema_accepts_minimal_tree():
     schema = load_catalog_taxonomy_schema()
     payload = {
@@ -116,6 +146,224 @@ def test_catalog_release_stream_isolation(client):
     )
     assert catalog_dep.status_code == 200
     assert catalog_dep.json()["desired"]["id"] == body["id"]
+
+
+def test_taxonomy_delete_reassigns_products_before_release(client):
+    headers = auth_header(make_token(role="admin"))
+    initial = {
+        "categories": [
+            {
+                "id": "obsolete",
+                "name": "Устаревшая",
+                "icon": "x",
+                "order": 0,
+                "subcategories": [
+                    {"id": "old_pos", "name": "Кассы", "order": 0},
+                    {"id": "old_software", "name": "ПО", "order": 1},
+                ],
+            },
+            {
+                "id": "current",
+                "name": "Актуальная",
+                "icon": "x",
+                "order": 1,
+                "subcategories": [
+                    {"id": "pos", "name": "Кассы", "order": 0},
+                    {"id": "software", "name": "ПО", "order": 1},
+                ],
+            },
+        ]
+    }
+    tax = _taxonomy(client, headers, initial)
+    assert tax.status_code == 200, tax.text
+    first = _product(client, headers, "sku-reassign-1", "obsolete", "old_pos")
+    second = _product(client, headers, "sku-reassign-2", "obsolete", "old_software")
+    assert first.status_code == second.status_code == 200
+
+    updated = {
+        "categories": [initial["categories"][1]],
+    }
+    changes = [
+        {
+            "product_id": "sku-reassign-1",
+            "expected_revision_id": first.json()["id"],
+            "action": "reassign",
+            "category": "current",
+            "subcategory": "pos",
+        },
+        {
+            "product_id": "sku-reassign-2",
+            "expected_revision_id": second.json()["id"],
+            "action": "reassign",
+            "category": "current",
+            "subcategory": "software",
+        },
+    ]
+    saved = _taxonomy(
+        client,
+        headers,
+        updated,
+        base_revision_id=tax.json()["id"],
+        product_changes=changes,
+    )
+    assert saved.status_code == 200, saved.text
+
+    products = client.get(
+        "/api/v1/sites/worldcashbox/products", headers=headers
+    ).json()
+    by_id = {item["current_revision"]["payload"]["id"]: item for item in products}
+    assert by_id["sku-reassign-1"]["current_revision"]["payload"]["category"] == "current"
+    assert by_id["sku-reassign-1"]["current_revision"]["payload"]["subcategory"] == "pos"
+    assert by_id["sku-reassign-2"]["current_revision"]["payload"]["subcategory"] == "software"
+
+    release = client.post(
+        "/api/v1/sites/worldcashbox/catalog/releases",
+        headers=headers,
+        json={"expected_observed_release_id": None},
+    )
+    assert release.status_code == 200, release.text
+
+
+def test_taxonomy_delete_can_archive_affected_products(client):
+    admin = auth_header(make_token(role="admin"))
+    taxonomy = {
+        "categories": [
+            {
+                "id": "obsolete",
+                "name": "Устаревшая",
+                "icon": "x",
+                "order": 0,
+                "subcategories": [],
+            },
+            {
+                "id": "current",
+                "name": "Актуальная",
+                "icon": "x",
+                "order": 1,
+                "subcategories": [],
+            },
+        ]
+    }
+    tax = _taxonomy(client, admin, taxonomy)
+    assert tax.status_code == 200, tax.text
+    obsolete = _product(client, admin, "sku-archive", "obsolete")
+    current = _product(client, admin, "sku-keep", "current")
+    assert obsolete.status_code == current.status_code == 200
+
+    manager = auth_header(make_token(role="manager"))
+    saved = _taxonomy(
+        client,
+        manager,
+        {"categories": [taxonomy["categories"][1]]},
+        base_revision_id=tax.json()["id"],
+        product_changes=[
+            {
+                "product_id": "sku-archive",
+                "expected_revision_id": obsolete.json()["id"],
+                "action": "archive",
+            }
+        ],
+    )
+    assert saved.status_code == 200, saved.text
+
+    products = client.get(
+        "/api/v1/sites/worldcashbox/products", headers=admin
+    ).json()
+    assert [item["current_revision"]["payload"]["id"] for item in products] == [
+        "sku-keep"
+    ]
+    release = client.post(
+        "/api/v1/sites/worldcashbox/catalog/releases",
+        headers=admin,
+        json={"expected_observed_release_id": None},
+    )
+    assert release.status_code == 200, release.text
+
+
+def test_taxonomy_migration_requires_action_for_every_affected_product(client):
+    headers = auth_header(make_token(role="admin"))
+    initial = {
+        "categories": [
+            {
+                "id": "obsolete",
+                "name": "Устаревшая",
+                "icon": "x",
+                "order": 0,
+                "subcategories": [],
+            },
+            {
+                "id": "current",
+                "name": "Актуальная",
+                "icon": "x",
+                "order": 1,
+                "subcategories": [],
+            },
+        ]
+    }
+    tax = _taxonomy(client, headers, initial)
+    assert tax.status_code == 200, tax.text
+    first = _product(client, headers, "sku-partial-1", "obsolete")
+    second = _product(client, headers, "sku-partial-2", "obsolete")
+    assert first.status_code == second.status_code == 200
+
+    updated_payload = {**first.json()["payload"], "name": "Updated after load"}
+    concurrent_update = client.post(
+        "/api/v1/sites/worldcashbox/products/sku-partial-1/revisions",
+        headers=headers,
+        json={
+            "base_revision_id": first.json()["id"],
+            "payload": updated_payload,
+        },
+    )
+    assert concurrent_update.status_code == 200, concurrent_update.text
+
+    conflict = _taxonomy(
+        client,
+        headers,
+        {"categories": [initial["categories"][1]]},
+        base_revision_id=tax.json()["id"],
+        product_changes=[
+            {
+                "product_id": "sku-partial-1",
+                "expected_revision_id": first.json()["id"],
+                "action": "reassign",
+                "category": "current",
+            }
+        ],
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "revision_conflict"
+
+    failed = _taxonomy(
+        client,
+        headers,
+        {"categories": [initial["categories"][1]]},
+        base_revision_id=tax.json()["id"],
+        product_changes=[
+            {
+                "product_id": "sku-partial-1",
+                "expected_revision_id": concurrent_update.json()["id"],
+                "action": "reassign",
+                "category": "current",
+            }
+        ],
+    )
+    assert failed.status_code == 422
+    assert failed.json()["error"]["code"] == "catalog_taxonomy_mismatch"
+    assert failed.json()["error"]["details"]["count"] == 1
+    assert failed.json()["error"]["details"]["products"][0]["product_id"] == "sku-partial-2"
+
+    current_taxonomy = client.get(
+        "/api/v1/sites/worldcashbox/catalog/taxonomy", headers=headers
+    ).json()
+    assert current_taxonomy["current_revision"]["id"] == tax.json()["id"]
+    current_products = client.get(
+        "/api/v1/sites/worldcashbox/products", headers=headers
+    ).json()
+    by_id = {item["current_revision"]["payload"]["id"]: item for item in current_products}
+    assert by_id["sku-partial-1"]["current_revision"]["payload"]["category"] == "obsolete"
+    assert by_id["sku-partial-1"]["current_revision"]["id"] == concurrent_update.json()["id"]
+    assert by_id["sku-partial-1"]["current_revision"]["payload"]["name"] == "Updated after load"
 
 
 def test_sbis_sync_payload_shape_unit():

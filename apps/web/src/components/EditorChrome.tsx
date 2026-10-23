@@ -10,6 +10,7 @@ import {
 } from 'react'
 import Link from 'next/link'
 import { useActiveSite } from '@/components/ActiveSite'
+import type { ApiError } from '@/lib/api'
 import { siteAppPath } from '@/lib/site'
 import {
   publishConfirmMessage,
@@ -74,7 +75,7 @@ export function EditorChromeBar() {
   const { siteKey } = useActiveSite()
   const [publishing, setPublishing] = useState(false)
   const [previewing, setPreviewing] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<ReactNode>('')
 
   const state = chrome?.state
   if (!state) return null
@@ -94,9 +95,7 @@ export function EditorChromeBar() {
       }
       await publishStream(siteKey, state.stream)
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Не удалось опубликовать'
-      setError(message)
+      setError(formatPublishError(err, siteKey))
     } finally {
       setPublishing(false)
     }
@@ -166,4 +165,49 @@ export function EditorChromeBar() {
       </div>
     </div>
   )
+}
+
+function formatPublishError(error: unknown, siteKey: string) {
+  const err = error as Error & { body?: ApiError }
+  const apiError = err.body?.error
+  if (apiError?.code === 'catalog_taxonomy_mismatch') {
+    const details = apiError.details
+    const products = details?.products || []
+    const count = details?.count
+    const productsPath = siteAppPath(siteKey, '/catalog/products')
+    return (
+      <>
+        Не удалось опубликовать каталог. Часть товаров привязана к категориям
+        или подкатегориям, которых нет в текущем дереве.
+        {typeof count === 'number' ? ` Затронуто товаров: ${count}.` : ''}{' '}
+        Назначьте этим товарам существующие категории и, если нужно,
+        подкатегории. Ненужные товары можно отправить в архив. Затем повторите
+        публикацию. Черновик сохранён. На сайте изменений пока нет.{' '}
+        {products.length > 0 ? (
+          <>
+            Открыть:{' '}
+            {products.slice(0, 5).map((product, index) => (
+              <span key={product.product_id}>
+                {index > 0 ? ', ' : ''}
+                <Link
+                  href={`${productsPath}?id=${encodeURIComponent(product.product_id)}`}
+                >
+                  {product.product_name || product.product_id}
+                </Link>
+              </span>
+            ))}
+            {products.length > 5 ? (
+              <>
+                {' … '}
+                <Link href={productsPath}>все товары</Link>
+              </>
+            ) : null}
+          </>
+        ) : (
+          <Link href={productsPath}>Открыть список товаров</Link>
+        )}
+      </>
+    )
+  }
+  return apiError?.message || err.message || 'Не удалось опубликовать'
 }
