@@ -30,6 +30,7 @@ type SelectProps = {
   'aria-label'?: string
   placeholder?: string
   className?: string
+  disabled?: boolean
   /** Fire onChange then keep showing placeholder (add-menus). */
   clearAfterSelect?: boolean
 }
@@ -44,6 +45,7 @@ export function Select({
   'aria-label': ariaLabel,
   placeholder = 'Выбрать…',
   className,
+  disabled = false,
   clearAfterSelect = false,
 }: SelectProps) {
   const listId = useId()
@@ -182,6 +184,7 @@ export function Select({
         ref={triggerRef}
         type="button"
         className={cn('ui-select__trigger', open && 'is-open')}
+        disabled={disabled}
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}

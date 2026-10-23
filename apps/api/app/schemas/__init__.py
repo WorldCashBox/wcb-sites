@@ -84,6 +84,7 @@ class EntryOut(BaseModel):
     content_type: str
     schema_version: int
     entry_key: str
+    website_visible: bool = True
     current_revision: RevisionOut | None
     release_id: uuid.UUID | None = None
     release_status: str | None = None
@@ -223,6 +224,24 @@ class BulkUpsertProductsOut(BaseModel):
     updated: int
     unchanged: int
     revision_ids: list[str] = Field(default_factory=list)
+
+
+class ProductVisibilityChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    product_id: str
+    expected_revision_id: uuid.UUID
+    expected_website_visible: bool
+    website_visible: bool
+
+
+class SetProductsVisibilityRequest(BaseModel):
+    items: list[ProductVisibilityChange] = Field(min_length=1, max_length=10000)
+
+
+class SetProductsVisibilityOut(BaseModel):
+    updated: int
+    unchanged: int
 
 
 class CreateBlogReleaseRequest(BaseModel):

@@ -1,0 +1,44 @@
+# Slice 12 — catalog product selection
+
+## Decision
+
+Catalog managers need to keep the complete SBIS inventory in Sites while
+choosing which products appear on the public site. Product selection is
+separate from CMS archival:
+
+- `entries.website_visible` controls inclusion in the next public catalog
+  release;
+- `entries.archived_at` removes a product from the active CMS inventory and
+  therefore is not used for temporary exclusion from the website;
+- the product revision payload and `worldcashbox-catalog@1` contract stay
+  unchanged.
+
+The migration defaults existing entries to visible so the current catalog is
+preserved. Newly created products in the CMS and products first created by the
+SBIS bulk upsert start hidden. Both SBIS update paths preserve the manager's
+selection on existing products.
+
+## Manager workflow
+
+The Products screen filters by category and website selection. Managers can
+select all results, choose whether the selected products should appear on the
+site, and save that choice as one atomic update. The operation checks both the
+current product revision and current visibility before applying changes. The
+product list shows the saved selection; it does not claim that a pending change
+is already live.
+
+`POST /api/v1/sites/{site_key}/products/visibility` accepts the selected product
+IDs, their expected current revision IDs, and expected/current visibility.
+Stale selections fail without partially changing the batch.
+
+## Release behavior
+
+Catalog releases include only active products whose `website_visible` value is
+true. Hidden products do not contribute media assets or block publication for
+taxonomy mismatches. The catalog taxonomy snapshot, product payload schema,
+receiver contract, and rollback validation remain unchanged.
+
+SBIS sync and bulk upsert only update CMS revisions. They do not select products
+for the website, create releases, or change `CMS_CATALOG_PUBLIC_RELEASE_ID`.
+After a manager saves selection and publishes a catalog release, the operator
+still has to pin that release before the public site changes.

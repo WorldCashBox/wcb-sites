@@ -269,7 +269,7 @@ export function SitesShell({
           <BrandLockup
             href={siteAppPath(siteKey)}
             subtitle={siteName}
-            ariaLabel={`Sites · ${siteName}`}
+            ariaLabel={`Sites, ${siteName}`}
             linkComponent={SoftLink}
           />
           {siteSwitcher}

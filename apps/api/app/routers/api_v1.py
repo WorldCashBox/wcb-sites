@@ -56,6 +56,8 @@ from app.schemas import (
     SbisSyncOut,
     BulkUpsertProductsOut,
     BulkUpsertProductsRequest,
+    SetProductsVisibilityOut,
+    SetProductsVisibilityRequest,
     SbisSyncRequest,
     SiteOut,
     HubIntegrationOut,
@@ -125,6 +127,7 @@ def _entry_out(
     return EntryOut(
         id=entry.id, site_key=site.site_key, content_type=content_type.key,
         schema_version=content_type.schema_version, entry_key=entry.entry_key,
+        website_visible=entry.website_visible,
         current_revision=RevisionOut.model_validate(head) if head else None,
         release_id=release_id,
         release_status=release_status,
@@ -648,6 +651,36 @@ def bulk_upsert_products(
         return _error_response(
             status_code=exc.status_code, code=exc.code, message=exc.message,
             request_id=request_id, details=exc.details,
+        )
+
+
+@router.post(
+    "/sites/{site_key}/products/visibility",
+    response_model=SetProductsVisibilityOut,
+)
+def set_products_visibility(
+    site_key: str,
+    body: SetProductsVisibilityRequest,
+    principal: Principal = Depends(require_edit),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        result = service.set_products_visibility(
+            org_id=principal.org_id,
+            site_key=site_key,
+            actor_sub=principal.sub,
+            items=[item.model_dump() for item in body.items],
+            request_id=request_id,
+        )
+        return SetProductsVisibilityOut(**result)
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code,
+            code=exc.code,
+            message=exc.message,
+            request_id=request_id,
+            details=exc.details,
         )
 
 

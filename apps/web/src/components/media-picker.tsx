@@ -5,6 +5,7 @@ import { ApiError, apiFetch } from '@/lib/api'
 import { useActiveSite } from '@/components/ActiveSite'
 import { siteApiPath } from '@/lib/site'
 import { Field, StatusBanner } from '@/components/ui'
+import { Select } from '@/components/Select'
 
 export type MediaRef = {
   asset_id: string
@@ -130,14 +131,14 @@ export function MediaPicker({
   return (
     <fieldset className="sites-fieldset">
       <legend>{label}</legend>
-      <label className="field">
-        Готовый вариант
-        <select
+      <div className="field">
+        <span>Готовый вариант</span>
+        <Select
           value={selected}
-          onChange={(event) => {
-            const [assetId, versionId, variant] = event.target.value.split(':')
+          onChange={(selection) => {
+            const [assetId, versionId, variant] = selection.split(':')
             onChange(
-              event.target.value
+              selection
                 ? {
                     asset_id: assetId,
                     version_id: versionId,
@@ -147,23 +148,21 @@ export function MediaPicker({
                 : null,
             )
           }}
-        >
-          <option value="">Не выбрано</option>
-          {assets.flatMap((asset) =>
-            asset.versions.flatMap((version) =>
-              version.variants.map((variant) => (
-                <option
-                  key={optionValue(asset.id, version.id, variant.name)}
-                  value={optionValue(asset.id, version.id, variant.name)}
-                >
-                  {asset.title} · {variant.name} · {variant.width}×
-                  {variant.height}
-                </option>
-              )),
+          options={[
+            { value: '', label: 'Не выбрано' },
+            ...assets.flatMap((asset) =>
+              asset.versions.flatMap((version) =>
+                version.variants.map((variant) => ({
+                  value: optionValue(asset.id, version.id, variant.name),
+                  label: `${asset.title}, ${variant.name}, ${variant.width} × ${variant.height}`,
+                })),
+              ),
             ),
-          )}
-        </select>
-      </label>
+          ]}
+          placeholder="Не выбрано"
+          aria-label="Готовый вариант"
+        />
+      </div>
       <label className="field">
         Загрузить новое изображение
         <input

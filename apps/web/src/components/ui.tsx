@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { Select } from '@/components/Select'
 
 export function StatusBanner({
   tone,
@@ -64,21 +65,15 @@ export function SelectField({
 }) {
   return (
     <label className="field">
-      {label}
-      <select
+      <span>{label}</span>
+      <Select
         value={value}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={onChange}
+        options={options}
+        placeholder={placeholder || 'Выберите…'}
         disabled={disabled}
-      >
-        {placeholder !== undefined ? (
-          <option value="">{placeholder}</option>
-        ) : null}
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
+        aria-label={label}
+      />
     </label>
   )
 }

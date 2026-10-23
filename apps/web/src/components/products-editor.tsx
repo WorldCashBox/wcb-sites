@@ -12,6 +12,8 @@ import {
   SelectField,
   StatusBanner,
 } from '@/components/ui'
+import { OfficeCheckbox } from '@/components/OfficeCheckbox'
+import { Select } from '@/components/Select'
 import { MediaPicker, type MediaRef } from '@/components/media-picker'
 import {
   categoryNameMap,
@@ -37,7 +39,30 @@ type Revision = { id: string; number: number; payload: ProductPayload }
 type Entry = {
   id: string
   entry_key: string
+  website_visible: boolean
   current_revision: Revision | null
+}
+
+function formatProductCount(count: number) {
+  const mod10 = count % 10
+  const mod100 = count % 100
+  const noun =
+    mod10 === 1 && mod100 !== 11
+      ? 'товар'
+      : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)
+        ? 'товара'
+        : 'товаров'
+  return `${count} ${noun}`
+}
+
+function formatProductCountAfterPreposition(count: number) {
+  const mod10 = count % 10
+  const mod100 = count % 100
+  const noun =
+    mod10 >= 1 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)
+      ? 'товара'
+      : 'товаров'
+  return `${count} ${noun}`
 }
 
 function emptyProduct(): ProductPayload {
@@ -65,6 +90,9 @@ export function ProductsEditor() {
   const [baseline, setBaseline] = useState<ProductPayload>(emptyProduct())
   const [filter, setFilter] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('')
+  const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'visible' | 'hidden'>('all')
+  const [visibilityAction, setVisibilityAction] = useState<'show' | 'hide'>('hide')
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [tone, setTone] = useState<'info' | 'success' | 'warning' | 'error'>(
@@ -98,6 +126,8 @@ export function ProductsEditor() {
       const payload = item.current_revision?.payload
       if (!payload) return false
       if (categoryFilter && payload.category !== categoryFilter) return false
+      if (visibilityFilter === 'visible' && !item.website_visible) return false
+      if (visibilityFilter === 'hidden' && item.website_visible) return false
       if (!q) return true
       const catName = names.get(payload.category) || ''
       return (
@@ -107,7 +137,21 @@ export function ProductsEditor() {
         catName.toLowerCase().includes(q)
       )
     })
-  }, [entries, filter, categoryFilter, names])
+  }, [entries, filter, categoryFilter, visibilityFilter, names])
+
+  const filteredProductIds = useMemo(
+    () =>
+      filtered.flatMap((item) => {
+        const id = item.current_revision?.payload.id
+        return id ? [id] : []
+      }),
+    [filtered],
+  )
+  const allFilteredSelected =
+    filteredProductIds.length > 0 &&
+    filteredProductIds.every((id) => selectedIds.has(id))
+  const someFilteredSelected =
+    filteredProductIds.some((id) => selectedIds.has(id)) && !allFilteredSelected
 
   function selectInUrl(productId: string | null) {
     const params = new URLSearchParams(searchParams.toString())
@@ -148,7 +192,85 @@ export function ProductsEditor() {
     }
   }
 
+  function toggleProductSelection(productId: string, checked: boolean) {
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      if (checked) next.add(productId)
+      else next.delete(productId)
+      return next
+    })
+  }
+
+  function toggleFilteredSelection() {
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      if (allFilteredSelected) {
+        filteredProductIds.forEach((id) => next.delete(id))
+      } else {
+        filteredProductIds.forEach((id) => next.add(id))
+      }
+      return next
+    })
+  }
+
+  async function updateWebsiteVisibility() {
+    if (busy || dirty || selectedIds.size === 0) return
+    const selectedEntries = entries.filter((item) => {
+      const id = item.current_revision?.payload.id
+      return id ? selectedIds.has(id) : false
+    })
+    if (selectedEntries.length !== selectedIds.size) {
+      setSelectedIds(new Set())
+      setTone('warning')
+      setMessage('Список изменился. Обновите страницу и выберите товары снова.')
+      return
+    }
+
+    const websiteVisible = visibilityAction === 'show'
+    setBusy(true)
+    setMessage('')
+    try {
+      const result = await apiFetch<{ updated: number; unchanged: number }>(
+        siteApiPath(siteKey, '/products/visibility'),
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            items: selectedEntries.map((item) => ({
+              product_id: item.current_revision!.payload.id,
+              expected_revision_id: item.current_revision!.id,
+              expected_website_visible: item.website_visible,
+              website_visible: websiteVisible,
+            })),
+          }),
+        },
+      )
+      const selectedProductId = entry?.current_revision?.payload.id
+      setSelectedIds(new Set())
+      await load(selectedProductId)
+      setTone('success')
+      setMessage(
+        result.updated === 0
+          ? 'У выбранных товаров этот статус уже установлен.'
+          : `Статус обновлён для ${formatProductCountAfterPreposition(result.updated)}. Опубликуйте каталог и попросите оператора закрепить новую версию, чтобы изменения появились на сайте.`,
+      )
+    } catch (error) {
+      const err = error as Error & { body?: ApiError; status?: number }
+      if (err.status === 409) {
+        setSelectedIds(new Set())
+        await load(entry?.current_revision?.payload.id)
+        setTone('warning')
+        setMessage('Карточки изменились. Список обновлён. Выберите товары снова.')
+      } else {
+        setTone('error')
+        setMessage(err.body?.error?.message || err.message)
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
   useEffect(() => {
+    setSelectedIds(new Set())
     void load().catch((error: Error & { body?: ApiError }) => {
       setTone('error')
       setMessage(error.body?.error?.message || error.message)
@@ -254,6 +376,7 @@ export function ProductsEditor() {
   }
 
   function createDraft() {
+    setSelectedIds(new Set())
     setEntry(null)
     const empty = emptyProduct()
     setForm(empty)
@@ -281,6 +404,7 @@ export function ProductsEditor() {
         }),
       })
       setEntry(null)
+      setSelectedIds(new Set())
       const empty = emptyProduct()
       setForm(empty)
       setBaseline(structuredClone(empty))
@@ -301,7 +425,7 @@ export function ProductsEditor() {
   return (
     <Panel
       title="Товары"
-      lead={`Всего: ${entries.length}. Сохранение — черновик; на сайт — через Публикацию.`}
+      lead="Новые товары из СБИС скрыты по умолчанию. Чтобы убрать товары категории с сайта, выберите её в фильтре, нажмите «Выбрать все результаты» и примените действие «Скрыть с сайта». После публикации оператор закрепит новую версию на сайте."
       headingId="products-heading"
     >
       {message ? <StatusBanner tone={tone}>{message}</StatusBanner> : null}
@@ -312,22 +436,83 @@ export function ProductsEditor() {
           onChange={(event) => setFilter(event.target.value)}
           placeholder="Поиск по названию"
         />
-        <select
-          className="input"
+        <Select
           value={categoryFilter}
-          onChange={(event) => setCategoryFilter(event.target.value)}
+          onChange={setCategoryFilter}
+          options={[
+            { value: '', label: 'Все категории' },
+            ...categoryOptions,
+          ]}
+          placeholder="Все категории"
           aria-label="Фильтр по категории"
-        >
-          <option value="">Все категории</option>
-          {categoryOptions.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+        />
+        <Select
+          value={visibilityFilter}
+          onChange={(value) =>
+            setVisibilityFilter(value as 'all' | 'visible' | 'hidden')
+          }
+          options={[
+            { value: 'all', label: 'Все товары' },
+            { value: 'visible', label: 'Для сайта' },
+            { value: 'hidden', label: 'Скрытые' },
+          ]}
+          placeholder="Все товары"
+          aria-label="Фильтр по видимости на сайте"
+        />
         <button type="button" className="btn" onClick={createDraft}>
           Новый товар
         </button>
+      </div>
+      <div className="sites-product-selection">
+        <label className="sites-product-selection__select-all">
+          <OfficeCheckbox
+            checked={allFilteredSelected}
+            indeterminate={someFilteredSelected}
+            onChange={toggleFilteredSelection}
+            disabled={filteredProductIds.length === 0 || busy}
+          />
+          <span>Выбрать все результаты: {filteredProductIds.length}</span>
+        </label>
+        <span className="sites-product-selection__count" aria-live="polite">
+          Выбрано {formatProductCount(selectedIds.size)}
+        </span>
+        <div className="sites-product-selection__actions">
+          <label className="sites-product-selection__action">
+            <span>Для выбранных товаров</span>
+            <Select
+              value={visibilityAction}
+              onChange={(value) => setVisibilityAction(value as 'show' | 'hide')}
+              options={[
+                { value: 'hide', label: 'Скрыть с сайта' },
+                { value: 'show', label: 'Показывать на сайте' },
+              ]}
+              aria-label="Действие для выбранных товаров"
+            />
+          </label>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy || dirty || selectedIds.size === 0}
+            onClick={() => void updateWebsiteVisibility()}
+          >
+            Применить действие
+          </button>
+          {selectedIds.size > 0 ? (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={busy}
+              onClick={() => setSelectedIds(new Set())}
+            >
+              Снять выбор
+            </button>
+          ) : null}
+        </div>
+        {dirty ? (
+          <p className="sites-product-selection__hint">
+            Сначала сохраните изменения открытой карточки.
+          </p>
+        ) : null}
       </div>
       <div className="sites-split">
         <div className="sites-picker">
@@ -337,17 +522,42 @@ export function ProductsEditor() {
               ? names.get(payload.category) || payload.category
               : ''
             return (
-              <button
-                key={item.id}
-                type="button"
-                className={`sites-picker__item${entry?.id === item.id ? ' is-active' : ''}`}
-                onClick={() => select(item)}
-              >
-                <strong>{payload?.name || 'Без названия'}</strong>
-                <div className="sites-picker__meta">{catLabel || 'Без категории'}</div>
-              </button>
+              <div className="sites-picker__row" key={item.id}>
+                <label className="sites-picker__select">
+                  <OfficeCheckbox
+                    checked={Boolean(payload?.id && selectedIds.has(payload.id))}
+                    onChange={(checked) => {
+                      if (payload?.id) {
+                        toggleProductSelection(payload.id, checked)
+                      }
+                    }}
+                    aria-label={`Выбрать ${payload?.name || payload?.id || 'товар'}`}
+                    disabled={busy}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className={`sites-picker__item${entry?.id === item.id ? ' is-active' : ''}`}
+                  onClick={() => select(item)}
+                >
+                  <strong>{payload?.name || 'Без названия'}</strong>
+                  <div className="sites-picker__meta">
+                    <span
+                      className={`sites-product-visibility${item.website_visible ? ' is-visible' : ''}`}
+                    >
+                      {item.website_visible ? 'Для сайта' : 'Скрыт'}
+                    </span>
+                    <span>{catLabel || 'Без категории'}</span>
+                  </div>
+                </button>
+              </div>
             )
           })}
+          {filtered.length === 0 ? (
+            <p className="empty-hint sites-product-selection__empty">
+              По этим условиям товаров нет.
+            </p>
+          ) : null}
         </div>
         <form onSubmit={save}>
           <Field

@@ -1,4 +1,4 @@
-# WCB Sites — agent notes (through Slice 11)
+# WCB Sites — agent notes (through Slice 12)
 
 - Product: independent Sites CMS modular monolith.
 - Auth: fail-closed Office JWT with `aud=sites`, `modules` contains `sites`. Legacy module id `site` is not accepted.
@@ -27,6 +27,12 @@
 - Slice 11: article draft preview via `POST …/articles/{slug}/previews` → same
   HMAC preview store as home (`worldcashbox-blog@1`, route `/blog/{slug}`).
   Does not touch `CMS_BLOG_PUBLIC_RELEASE_ID`. See `docs/preview-contract-v1.md`.
+- Slice 12: managers choose which catalog products enter public releases.
+  Selection is separate from archive; existing entries stay selected during
+  migration, manually created products and new SBIS upserts start hidden, and
+  releases include only selected products. Delivery and the public catalog pin
+  remain operator-owned.
+  See `docs/slice-12-catalog-selection.md`.
 - Release storage must stay outside the target Git checkout and must never
   write or remove legacy products, promotions, or article JSON.
 - UI uses Office httpOnly cookie SSO; optional in-memory dev token only when NEXT_PUBLIC_SITES_ALLOW_DEV_TOKEN=1 (forbidden in production).

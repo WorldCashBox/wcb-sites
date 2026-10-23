@@ -673,6 +673,7 @@ class SitesService:
                 site_id=site.id,
                 content_type_id=content_type.id,
                 entry_key=entry_key,
+                website_visible=False,
             )
             self.db.add(entry)
             try:
@@ -892,6 +893,8 @@ class SitesService:
                         details={"product_id": product_id},
                     )
                 if head is None:
+                    if entry is not None:
+                        entry.website_visible = False
                     next_payload = copy.deepcopy(item)
                     if "gallery" not in next_payload:
                         next_payload["gallery"] = []
@@ -912,6 +915,7 @@ class SitesService:
                             site_id=site.id,
                             content_type_id=content_type.id,
                             entry_key=entry_key,
+                            website_visible=False,
                         )
                         self.db.add(entry)
                         try:
@@ -997,6 +1001,132 @@ class SitesService:
             "unchanged": unchanged,
             "revision_ids": created_revisions,
         }
+
+    def set_products_visibility(
+        self,
+        *,
+        org_id: str,
+        site_key: str,
+        actor_sub: str,
+        items: list[dict[str, Any]],
+        request_id: str,
+    ) -> dict[str, int]:
+        site = self._require_site(org_id, site_key)
+        content_type = self.content_types.get(
+            org_id, site.id, PRODUCT_CONTENT_TYPE, PRODUCT_SCHEMA_VERSION
+        )
+        if content_type is None:
+            raise ServiceError(
+                404, "content_type_not_found", "product@1 is not configured for this site"
+            )
+        if self.sites.lock_by_id(org_id, site.id) is None:
+            raise ServiceError(404, "site_not_found", f"Site '{site_key}' not found")
+
+        changes_by_id: dict[str, dict[str, Any]] = {}
+        for change in items:
+            product_id = change.get("product_id")
+            if not isinstance(product_id, str) or not PRODUCT_ID_RE.fullmatch(product_id):
+                raise ServiceError(422, "product_id_invalid", "Product id is invalid")
+            if product_id in changes_by_id:
+                raise ServiceError(
+                    422,
+                    "product_visibility_duplicate",
+                    "A product can only be selected once per update",
+                    details={"product_id": product_id},
+                )
+            changes_by_id[product_id] = change
+
+        entry_keys = [f"product:{product_id}" for product_id in changes_by_id]
+        entries = list(
+            self.db.scalars(
+                select(Entry)
+                .where(
+                    Entry.org_id == org_id,
+                    Entry.site_id == site.id,
+                    Entry.content_type_id == content_type.id,
+                    Entry.archived_at.is_(None),
+                    Entry.entry_key.in_(entry_keys),
+                )
+                .order_by(Entry.entry_key.asc())
+                .with_for_update()
+            ).all()
+        )
+        entries_by_id = {
+            entry.entry_key.removeprefix("product:"): entry for entry in entries
+        }
+
+        updated = 0
+        unchanged = 0
+        try:
+            for product_id in sorted(changes_by_id):
+                change = changes_by_id[product_id]
+                entry = entries_by_id.get(product_id)
+                if entry is None:
+                    raise ServiceError(
+                        404,
+                        "entry_not_found",
+                        f"Product {product_id} was not found or is archived",
+                    )
+                head = self.revisions.get_head(org_id, entry.id)
+                if head is None:
+                    raise ServiceError(
+                        422,
+                        "catalog_product_revision_required",
+                        f"Product {product_id} has no revision",
+                    )
+                if head.id != change.get("expected_revision_id"):
+                    raise ServiceError(
+                        409,
+                        "revision_conflict",
+                        f"Product {product_id} was already changed",
+                        details={
+                            "expected": str(change.get("expected_revision_id")),
+                            "actual": str(head.id),
+                        },
+                    )
+                if entry.website_visible != change.get("expected_website_visible"):
+                    raise ServiceError(
+                        409,
+                        "product_visibility_conflict",
+                        f"Website visibility for product {product_id} was already changed",
+                        details={
+                            "expected": str(change.get("expected_website_visible")),
+                            "actual": str(entry.website_visible),
+                        },
+                    )
+                website_visible = change.get("website_visible")
+                if not isinstance(website_visible, bool):
+                    raise ServiceError(
+                        422,
+                        "product_visibility_invalid",
+                        "Website visibility must be a boolean",
+                        details={"product_id": product_id},
+                    )
+                if entry.website_visible == website_visible:
+                    unchanged += 1
+                    continue
+                entry.website_visible = website_visible
+                updated += 1
+
+            self.audit.create(
+                org_id=org_id,
+                site_id=site.id,
+                actor_sub=actor_sub,
+                action="product.visibility_update",
+                entity_type="content_type",
+                entity_id=str(content_type.id),
+                result="success",
+                request_id=request_id,
+                metadata={"updated": updated, "unchanged": unchanged},
+            )
+            self.db.commit()
+        except ServiceError:
+            self.db.rollback()
+            raise
+        except Exception:
+            self.db.rollback()
+            raise
+        return {"updated": updated, "unchanged": unchanged}
 
     def list_articles(self, org_id: str, site_key: str):
         site = self._require_site(org_id, site_key)
@@ -1957,6 +2087,8 @@ class SitesService:
         request_id: str,
     ) -> tuple[Release, list[ReleaseItem]]:
         site = self._require_release_site(org_id, site_key)
+        if self.sites.lock_by_id(org_id, site.id) is None:
+            raise ServiceError(404, "site_not_found", f"Site '{site_key}' not found")
         taxonomy_type = self.content_types.get(
             org_id, site.id, CATALOG_TAXONOMY_CONTENT_TYPE, CATALOG_TAXONOMY_SCHEMA_VERSION
         )
@@ -2001,6 +2133,8 @@ class SitesService:
         taxonomy_mismatches: list[dict[str, Any]] = []
         product_heads: list[tuple[Entry, Any]] = []
         for entry in product_entries:
+            if not entry.website_visible:
+                continue
             head = self.revisions.get_head(org_id, entry.id)
             if head is None:
                 raise ServiceError(
@@ -2020,6 +2154,7 @@ class SitesService:
                 raise ServiceError(
                     422, "catalog_product_duplicate", "Catalog products must have unique ids"
                 )
+            product_ids.add(payload_id)
             category = head.payload.get("category")
             subcategory = head.payload.get("subcategory")
             if not isinstance(category, str) or (category, subcategory) not in taxonomy_pairs:
@@ -2031,7 +2166,6 @@ class SitesService:
                         "subcategory": subcategory,
                     }
                 )
-            product_ids.add(payload_id)
             product_heads.append((entry, head))
         if taxonomy_mismatches:
             raise ServiceError(
