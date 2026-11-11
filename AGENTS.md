@@ -39,3 +39,13 @@
 - Web chrome is shared via `@wcb/ui` (`shell.css` + mirrored `src/components/wcb-shell`). Do not fork sidebar/topbar. After editing canon: `python scripts/sync_consumers.py` from `internal/platform/ui`, then commit Sites vendor + wcb-shell mirror.
 - Integration tests may DROP/TRUNCATE only disposable databases whose name ends with `_test`.
 - Do not edit UI canon from here.
+
+## Сервер и деплой
+
+Любые действия на сервере, деплой, бэкапы, ключи и секреты — только по правилам хаба `WorldCashBox/wcb-hub` (локально `Dev/wcb`: `.worldcash/AGENTS.md`, `.worldcash/infra/`, навык `.cursor/skills/wcb-infra`). Если хаба рядом нет — остановись и запроси доступ у владельца, не действуй по догадке.
+
+1. Сначала посмотреть и сделать копию, потом менять.
+2. Приложения не под root; порты и базы только на `127.0.0.1`.
+3. Секреты не печатать и не коммитить.
+4. После себя не оставлять временных файлов на сервере.
+5. Каждое изменение сервера — запись в `changelog` хаба (`.worldcash/infra/changelog/`).
