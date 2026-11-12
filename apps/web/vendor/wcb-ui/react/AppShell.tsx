@@ -299,6 +299,25 @@ export function AppShell({
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [openedByButton, setOpenedByButton] = useState(false)
 
+  // Shared Office feedback for authenticated module shells. Public sites and
+  // demo environments must never send feedback into the production tenant.
+  useEffect(() => {
+    const origins: Record<string, string> = {
+      'office.worldcashbox.ru': 'office',
+      'hub.worldcashbox.ru': 'content',
+      'sites.worldcashbox.ru': 'sites',
+      'chat.worldcashbox.ru': 'chat',
+    }
+    const module = origins[location.hostname]
+    if (!module || document.querySelector('script[data-wcb-feedback]')) return
+    const script = document.createElement('script')
+    script.src = 'https://office.worldcashbox.ru/office-feedback.js'
+    script.dataset.wcbFeedback = 'true'
+    script.dataset.module = module
+    script.async = true
+    document.body.append(script)
+  }, [])
+
   const overlay = sidebarMode !== 'pinned'
   const navVisible = sidebarMode === 'pinned' || sidebarOpen
   const showRail = sidebarMode === 'hover' && !sidebarOpen
