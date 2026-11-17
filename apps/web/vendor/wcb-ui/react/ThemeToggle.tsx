@@ -18,6 +18,12 @@ export function ThemeToggle({ storageKey = 'wcb_theme' }: Props) {
         : 'light')
     setTheme(preferred)
     document.documentElement.setAttribute('data-theme', preferred)
+    // The mobile drawer and desktop brand share the same document theme.
+    const observer = new MutationObserver(() => {
+      setTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
+    })
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    return () => observer.disconnect()
   }, [storageKey])
 
   function toggle() {

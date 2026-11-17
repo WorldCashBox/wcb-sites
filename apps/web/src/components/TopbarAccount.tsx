@@ -59,7 +59,6 @@ export function TopbarAccount() {
     <SharedTopbarAccount
       displayName={topbarGivenName(me)}
       profileHref={`${OFFICE_URL}/profile`}
-      themeStorageKey="wcb_sites_theme"
       onLogout={() => void logout()}
     />
   )

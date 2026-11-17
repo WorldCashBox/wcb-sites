@@ -9,6 +9,8 @@ import {
   useState,
 } from 'react'
 
+import { ThemeToggle } from './ThemeToggle'
+
 /** Router-agnostic link (Next Link, RR Link, or native <a>). */
 export type AppShellLinkProps = {
   href: string
@@ -43,10 +45,14 @@ export type AppShellNavItem = {
 
 export type AppShellProps = {
   brand: ReactNode
+  /** Full-width controls below the brand, such as a site picker. */
+  brandExtra?: ReactNode
   nav: AppShellNavItem[]
   title?: string
   topbarExtra?: ReactNode
   topbarEnd?: ReactNode
+  /** Theme preference belongs to the module, next to its brand. */
+  themeStorageKey?: string
   /** Primary page actions (Save / Publish) under the topbar, above children */
   pageActions?: ReactNode
   /** Wider main column for list+detail workspaces */
@@ -282,10 +288,12 @@ function NavList({
  */
 export function AppShell({
   brand,
+  brandExtra,
   nav,
   title,
   topbarExtra,
   topbarEnd,
+  themeStorageKey = 'wcb_theme',
   pageActions,
   mainWide = false,
   children,
@@ -324,7 +332,7 @@ export function AppShell({
   const showBackdrop =
     overlay && sidebarOpen && (sidebarMode === 'manual' || openedByButton)
   const pageTitle = (title ?? '').trim()
-  const menuExpanded = mobileOpen || (overlay ? sidebarOpen : true)
+  const menuExpanded = mobileOpen || (overlay && sidebarOpen)
   const sidebarId = 'wcb-app-sidebar'
   const drawerId = 'wcb-app-sidebar-drawer'
 
@@ -392,6 +400,14 @@ export function AppShell({
     if (overlay) closeOverlay()
   }
 
+  const brandNode = (
+    <div className="sidebar__brand">
+      <div className="sidebar__brand-content">{brand}</div>
+      <ThemeToggle storageKey={themeStorageKey} />
+      {brandExtra ? <div className="sidebar__brand-extra">{brandExtra}</div> : null}
+    </div>
+  )
+
   const navNode = (
     <NavList items={nav} onNavigate={onNavigate} linkComponent={linkComponent} />
   )
@@ -452,7 +468,7 @@ export function AppShell({
             closeOverlay()
           }}
         >
-          <div className="sidebar__brand">{brand}</div>
+          {brandNode}
           {navNode}
           <div className="sidebar__foot">
             <ModeSwitcher mode={sidebarMode} onChange={setMode} />
@@ -476,10 +492,10 @@ export function AppShell({
         <header className="topbar">
           <button
             type="button"
-            className="btn menu-toggle"
+            className={`btn menu-toggle${overlay ? '' : ' menu-toggle--mobile'}`}
             aria-expanded={menuExpanded}
             aria-controls={
-              overlay || mobileOpen ? sidebarId : drawerId
+              overlay && !mobileOpen ? sidebarId : drawerId
             }
             onClick={onMenuClick}
           >
@@ -513,7 +529,7 @@ export function AppShell({
           aria-modal="true"
           aria-label="Меню"
         >
-          <div className="sidebar__brand">{brand}</div>
+          {brandNode}
           {navNode}
         </div>
       ) : null}

@@ -90,6 +90,7 @@ export default function SitePickerPage() {
         },
       ]}
       title="Сайты"
+      themeStorageKey="wcb_sites_theme"
       sidebarStorageKey="wcb_sites_sidebar_mode"
       sidebarLabel="Навигация Sites"
       topbarEnd={<TopbarAccount />}

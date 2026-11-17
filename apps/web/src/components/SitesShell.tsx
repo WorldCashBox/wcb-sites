@@ -265,20 +265,19 @@ export function SitesShell({
   return (
     <AppShell
       brand={
-        <div className="sites-sidebar-brand">
-          <BrandLockup
-            href={siteAppPath(siteKey)}
-            subtitle={siteName}
-            ariaLabel={`Sites, ${siteName}`}
-            linkComponent={SoftLink}
-          />
-          {siteSwitcher}
-        </div>
+        <BrandLockup
+          href={siteAppPath(siteKey)}
+          subtitle={siteName}
+          ariaLabel={`Sites, ${siteName}`}
+          linkComponent={SoftLink}
+        />
       }
+      brandExtra={siteSwitcher}
       nav={nav}
       title={meta.title}
       mainWide={meta.wide}
       pageActions={pageActions}
+      themeStorageKey="wcb_sites_theme"
       sidebarStorageKey="wcb_sites_sidebar_mode"
       sidebarLabel="Навигация Sites"
       topbarEnd={<TopbarAccount />}

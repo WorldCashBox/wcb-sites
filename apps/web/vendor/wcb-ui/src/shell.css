@@ -24,7 +24,41 @@
 }
 
 .sidebar__brand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.5rem;
   padding: 0.25rem 0.4rem 0.5rem;
+}
+
+.sidebar__brand-content {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.sidebar__brand-content .brand-lockup {
+  display: flex;
+  max-width: 100%;
+}
+
+.sidebar__brand-content .brand-lockup__subtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar__brand-extra {
+  flex: 0 0 100%;
+  min-width: 0;
+  margin-top: 0.25rem;
+}
+
+.sidebar__brand > .theme-toggle {
+  flex: 0 0 auto;
+}
+
+@media (min-width: 801px) {
+  .shell .menu-toggle--mobile { display: none; }
 }
 
 .sidebar__foot {
