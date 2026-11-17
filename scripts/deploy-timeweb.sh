@@ -30,7 +30,7 @@ cd "$app"
 python3 - "$app/compose.production.yml" "$sha" <<'PY'
 import pathlib, re, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-s, n = re.subn(r'(?m)^(\s+image: )wcb-sites-api:[^\s]+[ \t]*$', lambda m: m.group(1) + 'sites-release:' + sys.argv[2], s)
+s, n = re.subn(r'(?m)^(\s+image: )(?:wcb-sites-api|sites-release):[^\s]+[ \t]*$', lambda m: m.group(1) + 'sites-release:' + sys.argv[2], s)
 if n != 4:
     raise SystemExit(f'expected 4 API image references, found {n}')
 p.write_text(s)
