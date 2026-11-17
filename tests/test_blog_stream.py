@@ -257,3 +257,22 @@ def test_blog_release_isolation_from_content(client):
     blog_desired = blog_dep.json().get("desired")
     assert blog_desired is not None
     assert blog_desired["id"] == blog_body["id"]
+
+
+def test_article_list_machine_scope(client, monkeypatch):
+    secret = "e" * 32
+    monkeypatch.setenv("ARTICLE_SYNC_SECRET", secret)
+    monkeypatch.setenv("ARTICLE_SYNC_ORG_ID", "wcb")
+    monkeypatch.setenv("ARTICLE_SYNC_SITE_KEY", "worldcashbox")
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+    try:
+        headers = {"Authorization": f"Bearer {secret}"}
+        assert client.post("/api/v1/sites/worldcashbox/articles/upsert", headers=headers, json={"article": SAMPLE_ARTICLE}).status_code == 200
+        assert client.get("/api/v1/sites/worldcashbox/articles", headers=headers).status_code == 200
+        assert client.get("/api/v1/sites/other-site/articles", headers=headers).status_code == 403
+        assert client.get("/api/v1/sites/worldcashbox/articles").status_code in {401, 403}
+        assert client.get("/api/v1/sites/worldcashbox/articles", headers={"Authorization": f"Bearer {'f' * 32}"}).status_code in {401, 403}
+    finally:
+        get_settings.cache_clear()

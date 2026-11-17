@@ -765,10 +765,12 @@ def archive_product(
 @router.get("/sites/{site_key}/articles", response_model=list[EntryOut])
 def list_articles(
     site_key: str,
-    principal: Principal = Depends(require_read),
+    principal: Principal = Depends(require_article_sync_read),
+    settings: Settings = Depends(settings_dep),
     service: SitesService = Depends(sites_service),
     request_id: str = Depends(request_id_dep),
 ):
+    assert_article_machine_scope(principal, site_key, settings)
     try:
         site, content_type, rows = service.list_articles(principal.org_id, site_key)
         return [_entry_out(site, content_type, entry, head) for entry, head in rows]

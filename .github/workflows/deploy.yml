@@ -1,53 +1,81 @@
 name: Deploy to Production
-
 on:
   push:
     branches: [main]
+    paths-ignore: ['docs/**', '*.md']
   workflow_dispatch:
-
 concurrency:
   group: deploy-production
-  cancel-in-progress: true
-
+  cancel-in-progress: false
+permissions:
+  contents: read
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: sites
+          POSTGRES_PASSWORD: sites
+          POSTGRES_DB: postgres
+        ports: ['5434:5432']
+        options: >-
+          --health-cmd "pg_isready -U sites"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
-
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test article sync access
+        env:
+          PYTHONPATH: apps/api:.
+        run: |
+          pip install -r requirements.txt
+          pytest -q tests/test_blog_stream.py::test_article_list_machine_scope
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Build web
+        working-directory: apps/web
+        env:
+          NEXT_PUBLIC_APP_ENV: production
+          NEXT_PUBLIC_SITES_ALLOW_DEV_TOKEN: '0'
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: |
+          npm ci
+          npm run build
+          cp -a .next/static .next/standalone/.next/static
+          cp -a public .next/standalone/public
+          tar -czf /tmp/sites-web.tar.gz -C .next/standalone .
+      - name: Build API image
+        run: |
+          docker build -f Dockerfile.api -t sites-release:${{ github.sha }} .
+          docker save sites-release:${{ github.sha }} | gzip > /tmp/sites-image.tar.gz
       - name: Configure SSH
         env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
         run: |
-          set -euo pipefail
           install -d -m 700 ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/wcb_sites
-          chmod 600 ~/.ssh/wcb_sites
-          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
-
-      - name: Sync release
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+      - name: Transfer and install
         env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          ssh -i ~/.ssh/wcb_sites "$DEPLOY_USER@$DEPLOY_HOST" 'mkdir -p /opt/wcb-sites'
-          rsync -az --delete \
-            --exclude '.git/' \
-            --exclude '.env' \
-            --exclude '.env.*' \
-            --exclude 'secrets/' \
-            --exclude '*.local.json' \
-            --exclude '*.pem' \
-            -e 'ssh -i ~/.ssh/wcb_sites' \
-            ./ "$DEPLOY_USER@$DEPLOY_HOST:/opt/wcb-sites/"
-
-      - name: Deploy
-        env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          ssh -o StrictHostKeyChecking=yes "$USER@$HOST" "mkdir -m 700 /tmp/sites-release-$SHA"
+          scp -o StrictHostKeyChecking=yes /tmp/sites-image.tar.gz /tmp/sites-web.tar.gz scripts/deploy-timeweb.sh "$USER@$HOST:/tmp/sites-release-$SHA/"
+          ssh -o StrictHostKeyChecking=yes "$USER@$HOST" "bash /tmp/sites-release-$SHA/deploy-timeweb.sh $SHA"
+      - name: Verify externally
         run: |
-          set -euo pipefail
-          ssh -i ~/.ssh/wcb_sites "$DEPLOY_USER@$DEPLOY_HOST" \
-            "APP_DIR=/opt/wcb-sites SITES_ENV_FILE=/etc/wcb/sites.env GITHUB_SHA=$GITHUB_SHA bash /opt/wcb-sites/scripts/server-deploy.sh"
+          curl -fsS --retry 5 --retry-delay 5 https://sites.worldcashbox.ru/health/ready
+          curl -fsS --retry 5 --retry-delay 5 -o /dev/null https://sites.worldcashbox.ru/

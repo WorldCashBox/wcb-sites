@@ -308,12 +308,12 @@ export function AppShell({
       'sites.worldcashbox.ru': 'sites',
       'chat.worldcashbox.ru': 'chat',
     }
-    const module = origins[location.hostname]
-    if (!module || document.querySelector('script[data-wcb-feedback]')) return
+    const feedbackModule = origins[location.hostname]
+    if (!feedbackModule || document.querySelector('script[data-wcb-feedback]')) return
     const script = document.createElement('script')
     script.src = 'https://office.worldcashbox.ru/office-feedback.js'
     script.dataset.wcbFeedback = 'true'
-    script.dataset.module = module
+    script.dataset.module = feedbackModule
     script.async = true
     document.body.append(script)
   }, [])
