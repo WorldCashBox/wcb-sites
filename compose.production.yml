@@ -110,6 +110,8 @@ services:
       MEDIA_PUBLIC_BASE_URL: ${MEDIA_PUBLIC_BASE_URL:?set MEDIA_PUBLIC_BASE_URL}
       MEDIA_UPLOAD_TTL_SECONDS: ${MEDIA_UPLOAD_TTL_SECONDS:-900}
       MEDIA_MAX_UPLOAD_BYTES: ${MEDIA_MAX_UPLOAD_BYTES:-20971520}
+      SBIS_SITE_IMPORT_URL: ${SBIS_SITE_IMPORT_URL:-https://worldcashbox.ru/api/sbis/products/import}
+      SBIS_SITE_IMPORT_SECRET: ${SBIS_SITE_IMPORT_SECRET:-}
     depends_on:
       postgres:
         condition: service_healthy

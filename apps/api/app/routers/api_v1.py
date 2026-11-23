@@ -602,6 +602,111 @@ def list_products(
         )
 
 
+async def _request_sbis_import(
+    *,
+    method: str,
+    settings: Settings,
+    request_id: str,
+) -> dict | JSONResponse:
+    secret = settings.sbis_site_import_secret.strip()
+    if len(secret) < 32:
+        return _error_response(
+            status_code=503,
+            code="sbis_import_not_configured",
+            message="SBIS product import is not configured",
+            request_id=request_id,
+        )
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+            response = await client.request(
+                method,
+                settings.sbis_site_import_url,
+                headers={"Authorization": f"Bearer {secret}", "Accept": "application/json"},
+                json={"force": False} if method == "POST" else None,
+            )
+    except httpx.TimeoutException:
+        return _error_response(
+            status_code=504,
+            code="sbis_import_timeout",
+            message="WorldCashBox did not respond to the import request",
+            request_id=request_id,
+        )
+    except httpx.RequestError:
+        return _error_response(
+            status_code=502,
+            code="sbis_import_unavailable",
+            message="WorldCashBox import endpoint is unavailable",
+            request_id=request_id,
+        )
+
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict):
+        return _error_response(
+            status_code=502,
+            code="sbis_import_invalid_response",
+            message="WorldCashBox returned an invalid import response",
+            request_id=request_id,
+        )
+
+    if method == "POST" and response.status_code == 409:
+        status = payload.get("status")
+        if isinstance(status, dict) and status.get("status") == "running":
+            return {"started": False, "status": status}
+    if not response.is_success:
+        return _error_response(
+            status_code=502,
+            code="sbis_import_upstream_error",
+            message="WorldCashBox rejected the import request",
+            request_id=request_id,
+        )
+    return payload
+
+
+@router.get("/sites/{site_key}/products/sbis-import")
+async def get_sbis_import_status(
+    site_key: str,
+    principal: Principal = Depends(require_edit),
+    settings: Settings = Depends(settings_dep),
+    request_id: str = Depends(request_id_dep),
+):
+    if site_key != "worldcashbox" or principal.org_id != "wcb":
+        return _error_response(
+            status_code=404,
+            code="site_not_found",
+            message="Site not found",
+            request_id=request_id,
+        )
+    result = await _request_sbis_import(
+        method="GET", settings=settings, request_id=request_id
+    )
+    if isinstance(result, JSONResponse):
+        return result
+    return {"status": result}
+
+
+@router.post("/sites/{site_key}/products/sbis-import")
+async def start_sbis_import(
+    site_key: str,
+    principal: Principal = Depends(require_edit),
+    settings: Settings = Depends(settings_dep),
+    request_id: str = Depends(request_id_dep),
+):
+    if site_key != "worldcashbox" or principal.org_id != "wcb":
+        return _error_response(
+            status_code=404,
+            code="site_not_found",
+            message="Site not found",
+            request_id=request_id,
+        )
+    return await _request_sbis_import(
+        method="POST", settings=settings, request_id=request_id
+    )
+
+
 @router.get(
     "/sites/{site_key}/products/sbis-sync-source",
     response_model=list[EntryOut],

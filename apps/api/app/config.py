@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     sbis_sync_secret: str = ""
     sbis_sync_org_id: str = "wcb"
     sbis_sync_site_key: str = "worldcashbox"
+    # CMS→WorldCashBox importer credential. Only the API service receives it.
+    sbis_site_import_url: str = "https://worldcashbox.ru/api/sbis/products/import"
+    sbis_site_import_secret: str = ""
     # Content Hub→CMS article machine credential. Scoped to article upsert/archive only.
     article_sync_secret: str = ""
     article_sync_org_id: str = "wcb"
@@ -213,6 +216,40 @@ class Settings(BaseSettings):
                 raise RuntimeError("SBIS_SYNC_ORG_ID must be wcb")
             if self.sbis_sync_site_key.strip() != "worldcashbox":
                 raise RuntimeError("SBIS_SYNC_SITE_KEY must be worldcashbox")
+        sbis_import_secret = self.sbis_site_import_secret.strip()
+        if sbis_import_secret:
+            if len(sbis_import_secret) < 32:
+                raise RuntimeError(
+                    "SBIS_SITE_IMPORT_SECRET must be at least 32 characters"
+                )
+            for other_name, other_value in (
+                ("RELEASE_DELIVERY_SECRET", self.release_delivery_secret),
+                ("PREVIEW_DELIVERY_SECRET", self.preview_delivery_secret),
+                ("RELEASE_CATALOG_DELIVERY_SECRET", self.release_catalog_delivery_secret),
+                ("RELEASE_BLOG_DELIVERY_SECRET", self.release_blog_delivery_secret),
+                ("SBIS_SYNC_SECRET", self.sbis_sync_secret),
+                ("ARTICLE_SYNC_SECRET", self.article_sync_secret),
+            ):
+                if other_value.strip() and sbis_import_secret == other_value.strip():
+                    raise RuntimeError(
+                        f"SBIS_SITE_IMPORT_SECRET must be distinct from {other_name}"
+                    )
+        import_url = urlsplit(self.sbis_site_import_url.strip())
+        if (
+            import_url.scheme not in {"http", "https"}
+            or not import_url.hostname
+            or import_url.username
+            or import_url.password
+            or import_url.query
+            or import_url.fragment
+            or import_url.path != "/api/sbis/products/import"
+        ):
+            raise RuntimeError("SBIS_SITE_IMPORT_URL must point to the product import endpoint")
+        if self.is_production and (
+            import_url.scheme != "https"
+            or import_url.hostname.lower() != "worldcashbox.ru"
+        ):
+            raise RuntimeError("Production SBIS_SITE_IMPORT_URL must use worldcashbox.ru HTTPS")
         article_secret = self.article_sync_secret.strip()
         if article_secret:
             if len(article_secret) < 32:

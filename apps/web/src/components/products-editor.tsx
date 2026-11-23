@@ -45,6 +45,17 @@ type Entry = {
 }
 type SortOrder = 'name' | 'price-asc' | 'price-desc'
 type ViewMode = 'table' | 'cards'
+type SbisImportStatus = {
+  status: 'idle' | 'running' | 'done' | 'error'
+  phase: string
+  percent: number
+  message: string
+  startedAt?: string
+  finishedAt?: string
+  stats?: Record<string, unknown>
+  error?: string
+}
+type SbisImportResponse = { status?: SbisImportStatus; started?: boolean }
 
 const AUTOSAVE_DELAY = 750
 const PAGE_SIZE = 50
@@ -237,6 +248,9 @@ export function ProductsEditor() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [tone, setTone] = useState<'info' | 'success' | 'warning' | 'error'>('info')
+  const [sbisImportStatus, setSbisImportStatus] = useState<SbisImportStatus | null>(null)
+  const [sbisImportStarting, setSbisImportStarting] = useState(false)
+  const [sbisImportError, setSbisImportError] = useState('')
   const [savedFlash, setSavedFlash] = useState(false)
   const savingRef = useRef(false)
   const drawerRef = useRef<HTMLElement>(null)
@@ -246,6 +260,10 @@ export function ProductsEditor() {
   const mediaRequestRef = useRef(0)
   const productListRef = useRef<HTMLDivElement>(null)
   const shouldScrollToPageRef = useRef(false)
+  const sbisImportStatusRef = useRef<SbisImportStatus | null>(null)
+  const loadRef = useRef<(selectId?: string, initial?: boolean) => Promise<void>>(
+    async () => {},
+  )
 
   const names = useMemo(() => categoryNameMap(categories), [categories])
   const categoryOptions = useMemo(
@@ -357,6 +375,52 @@ export function ProductsEditor() {
     } catch (error) {
       if (initial) setCatalogLoadState('error')
       throw error
+    }
+  }
+
+  loadRef.current = load
+
+  const refreshSbisImportStatus = useCallback(async () => {
+    const response = await apiFetch<SbisImportResponse>(
+      siteApiPath(siteKey, '/products/sbis-import'),
+    )
+    if (!response.status) throw new Error('Не удалось прочитать статус импорта из СБИС.')
+
+    const previous = sbisImportStatusRef.current
+    sbisImportStatusRef.current = response.status
+    setSbisImportStatus(response.status)
+    setSbisImportError('')
+    if (previous?.status === 'running' && response.status.status === 'done') {
+      await loadRef.current().catch((error: Error) => {
+        setSbisImportError('Импорт завершён, но список товаров не обновился: ' + error.message)
+      })
+    }
+    return response.status
+  }, [siteKey])
+
+  async function startSbisImport() {
+    if (busy || dirty || publishing || sbisImportStarting || sbisImportStatus?.status === 'running') {
+      return
+    }
+    setSbisImportStarting(true)
+    setSbisImportError('')
+    try {
+      const response = await apiFetch<SbisImportResponse>(
+        siteApiPath(siteKey, '/products/sbis-import'),
+        { method: 'POST', body: JSON.stringify({}) },
+      )
+      if (!response.status) throw new Error('Импорт не вернул статус выполнения.')
+      const previous = sbisImportStatusRef.current
+      sbisImportStatusRef.current = response.status
+      setSbisImportStatus(response.status)
+      if (previous?.status === 'running' && response.status.status === 'done') {
+        await loadRef.current()
+      }
+    } catch (error) {
+      const err = error as Error & { body?: ApiError }
+      setSbisImportError(err.body?.error?.message || err.message)
+    } finally {
+      setSbisImportStarting(false)
     }
   }
 
@@ -475,6 +539,26 @@ export function ProductsEditor() {
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [siteKey])
+
+  useEffect(() => {
+    sbisImportStatusRef.current = null
+    setSbisImportStatus(null)
+    setSbisImportError('')
+    if (siteKey !== 'worldcashbox') return
+    void refreshSbisImportStatus().catch((error: Error & { body?: ApiError }) => {
+      setSbisImportError(error.body?.error?.message || error.message)
+    })
+  }, [siteKey, refreshSbisImportStatus])
+
+  useEffect(() => {
+    if (siteKey !== 'worldcashbox' || sbisImportStatus?.status !== 'running') return
+    const timer = window.setInterval(() => {
+      void refreshSbisImportStatus().catch((error: Error & { body?: ApiError }) => {
+        setSbisImportError(error.body?.error?.message || error.message)
+      })
+    }, 3000)
+    return () => window.clearInterval(timer)
+  }, [siteKey, sbisImportStatus?.status, refreshSbisImportStatus])
 
   useEffect(() => {
     setLatestRelease(null)
@@ -927,6 +1011,49 @@ export function ProductsEditor() {
 
   return (
     <Panel>
+      {siteKey === 'worldcashbox' ? (
+        <section className={styles.sbisImport} aria-label="Импорт каталога из СБИС">
+          <div className={styles.sbisImportCopy}>
+            <strong>Обновление из СБИС</strong>
+            <p>Обновятся карточки в CMS. Публикация и версия на сайте не изменятся.</p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => void startSbisImport()}
+            disabled={
+              busy || dirty || publishing || sbisImportStarting || sbisImportStatus?.status === 'running'
+            }
+          >
+            {sbisImportStarting
+              ? 'Запускаем…'
+              : sbisImportStatus?.status === 'running'
+                ? 'Импорт выполняется'
+                : 'Обновить из СБИС'}
+          </button>
+          {sbisImportStatus?.status === 'running' ? (
+            <div className={styles.sbisImportProgress}>
+              <span>{sbisImportStatus.message}</span>
+              <progress
+                value={Math.max(0, Math.min(100, sbisImportStatus.percent))}
+                max={100}
+                aria-label="Прогресс импорта из СБИС"
+              />
+            </div>
+          ) : null}
+          {sbisImportStatus?.status === 'done' ? (
+            <StatusBanner tone="success">
+              {sbisImportStatus.message} Публикация каталога и закрепление версии на сайте остаются отдельными действиями.
+            </StatusBanner>
+          ) : null}
+          {sbisImportStatus?.status === 'error' ? (
+            <StatusBanner tone="error">
+              {sbisImportStatus.message || sbisImportStatus.error || 'Импорт из СБИС завершился с ошибкой.'}
+            </StatusBanner>
+          ) : null}
+          {sbisImportError ? <StatusBanner tone="error">{sbisImportError}</StatusBanner> : null}
+        </section>
+      ) : null}
       <div className={styles.toolbar}>
         <input
           className="input"
