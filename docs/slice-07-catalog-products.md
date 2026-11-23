@@ -90,6 +90,22 @@ hidden entries, pages through the complete SBIS price list, and matches only
 exact SBIS IDs/codes/articles. It does not use name or partial-string matches;
 ambiguous identities are reported and skipped.
 
+### Integration ownership
+
+Sites CMS is the receiver for SBIS product updates. The scoped
+`GET .../products/sbis-sync-source` endpoint exposes the active CMS inventory
+to the integration, and `POST .../products/sbis-sync` applies its updates.
+Sites CMS does not call the SBIS API itself, and its product editor has no
+control that starts an SBIS import.
+
+The component that reads SBIS and calls these endpoints is not implemented in
+this Sites CMS repository. Verify its deployed location and operator entry
+point separately, then document its trigger, schedule, and credential owner in
+that component's repository or runbook. Do not infer a CMS import button from
+the receiver API. The legacy `worldcashbox.ru/admin/products` importer exists
+in public-site code; use it only after confirming that it is the active
+production path.
+
 ## Boundaries
 
 Included: schemas, seed, API, editors, import, catalog release/retry/rollback,
