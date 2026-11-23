@@ -1,17 +1,11 @@
 'use client'
 
-import { FormEvent, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ApiError, apiFetch } from '@/lib/api'
 import { useActiveSite } from '@/components/ActiveSite'
 import { siteApiPath, siteAppPath } from '@/lib/site'
-import {
-  ActionRow,
-  Field,
-  Panel,
-  SelectField,
-  StatusBanner,
-} from '@/components/ui'
+import { Field, Panel, SelectField, StatusBanner } from '@/components/ui'
 import { OfficeCheckbox } from '@/components/OfficeCheckbox'
 import { Select } from '@/components/Select'
 import { MediaPicker, type MediaRef } from '@/components/media-picker'
@@ -21,6 +15,7 @@ import {
   type TaxonomyPayload,
 } from '@/lib/slug'
 import { useEditorChrome } from '@/components/EditorChrome'
+import styles from './ProductsEditor.module.css'
 
 type ProductPayload = {
   id: string
@@ -42,6 +37,18 @@ type Entry = {
   website_visible: boolean
   current_revision: Revision | null
 }
+type MediaAsset = {
+  id: string
+  title: string
+  versions: Array<{
+    id: string
+    variants: Array<{ name: string; width: number; height: number; url: string }>
+  }>
+}
+type SortOrder = 'name' | 'price-asc' | 'price-desc'
+type ViewMode = 'table' | 'cards'
+
+const AUTOSAVE_DELAY = 750
 
 function formatProductCount(count: number) {
   const mod10 = count % 10
@@ -52,7 +59,7 @@ function formatProductCount(count: number) {
       : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)
         ? 'товара'
         : 'товаров'
-  return `${count} ${noun}`
+  return count + ' ' + noun
 }
 
 function formatProductCountAfterPreposition(count: number) {
@@ -62,7 +69,7 @@ function formatProductCountAfterPreposition(count: number) {
     mod10 >= 1 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)
       ? 'товара'
       : 'товаров'
-  return `${count} ${noun}`
+  return count + ' ' + noun
 }
 
 function emptyProduct(): ProductPayload {
@@ -76,6 +83,99 @@ function emptyProduct(): ProductPayload {
   }
 }
 
+function normalizeProduct(payload: ProductPayload): ProductPayload {
+  return {
+    ...emptyProduct(),
+    ...structuredClone(payload),
+    features: payload.features || [],
+    gallery: payload.gallery || [],
+  }
+}
+
+function productValidationMessage(payload: ProductPayload): string {
+  if (!payload.id.trim()) return 'Введите код товара, чтобы сохранить карточку.'
+  if (!payload.name.trim()) return 'Укажите название товара.'
+  if (!payload.category) return 'Выберите категорию.'
+  if (!payload.description.trim()) return 'Добавьте описание товара.'
+  if (payload.features.some((feature) => !feature.trim())) {
+    return 'Заполните или удалите пустую особенность.'
+  }
+  return ''
+}
+
+function productPrice(price?: number) {
+  if (price === undefined || !Number.isFinite(price)) return 'Цена не указана'
+  return new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(price) + ' ₽'
+}
+
+function ArrowIcon({ direction }: { direction: 'left' | 'right' }) {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 18 18"
+      fill="none"
+      aria-hidden="true"
+    >
+      {direction === 'left' ? (
+        <path
+          d="M10.75 3.75 5.5 9l5.25 5.25M6 9h7"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ) : (
+        <path
+          d="m7.25 3.75 5.25 5.25-5.25 5.25M12 9H5"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      )}
+    </svg>
+  )
+}
+
+function CloseIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+      <path
+        d="m4.5 4.5 9 9m0-9-9 9"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
+function ProductImage({
+  src,
+  name,
+  small = false,
+}: {
+  src?: string
+  name: string
+  small?: boolean
+}) {
+  return (
+    <span
+      className={small ? styles.productImageSmall : styles.productImage}
+      aria-hidden={!src}
+    >
+      {src ? (
+        // Media URLs are returned by the Sites API and may be signed.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt={name} loading="lazy" />
+      ) : (
+        <span>Нет фото</span>
+      )}
+    </span>
+  )
+}
+
 export function ProductsEditor() {
   const { siteKey } = useActiveSite()
   const router = useRouter()
@@ -85,23 +185,29 @@ export function ProductsEditor() {
 
   const [entries, setEntries] = useState<Entry[]>([])
   const [categories, setCategories] = useState<TaxonomyCategory[]>([])
+  const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>([])
   const [entry, setEntry] = useState<Entry | null>(null)
   const [form, setForm] = useState<ProductPayload>(emptyProduct())
   const [baseline, setBaseline] = useState<ProductPayload>(emptyProduct())
   const [filter, setFilter] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('')
   const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'visible' | 'hidden'>('all')
+  const [sortOrder, setSortOrder] = useState<SortOrder>('name')
+  const [viewMode, setViewMode] = useState<ViewMode>('table')
   const [visibilityAction, setVisibilityAction] = useState<'show' | 'hide'>('hide')
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [drawerOpen, setDrawerOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
-  const [tone, setTone] = useState<'info' | 'success' | 'warning' | 'error'>(
-    'info',
-  )
+  const [tone, setTone] = useState<'info' | 'success' | 'warning' | 'error'>('info')
   const [savedFlash, setSavedFlash] = useState(false)
+  const savingRef = useRef(false)
+  const drawerRef = useRef<HTMLElement>(null)
+  const closeButtonRef = useRef<HTMLButtonElement>(null)
+  const lastTriggerRef = useRef<HTMLElement | null>(null)
+  const closeDrawerRef = useRef<() => void>(() => {})
 
   const names = useMemo(() => categoryNameMap(categories), [categories])
-
   const categoryOptions = useMemo(
     () =>
       [...categories]
@@ -109,7 +215,6 @@ export function ProductsEditor() {
         .map((cat) => ({ value: cat.id, label: cat.name })),
     [categories],
   )
-
   const subcategoryOptions = useMemo(() => {
     const cat = categories.find((item) => item.id === form.category)
     if (!cat) return []
@@ -121,23 +226,44 @@ export function ProductsEditor() {
   const dirty = JSON.stringify(form) !== JSON.stringify(baseline)
 
   const filtered = useMemo(() => {
-    const q = filter.trim().toLowerCase()
-    return entries.filter((item) => {
+    const query = filter.trim().toLocaleLowerCase('ru')
+    const result = entries.filter((item) => {
       const payload = item.current_revision?.payload
       if (!payload) return false
       if (categoryFilter && payload.category !== categoryFilter) return false
       if (visibilityFilter === 'visible' && !item.website_visible) return false
       if (visibilityFilter === 'hidden' && item.website_visible) return false
-      if (!q) return true
-      const catName = names.get(payload.category) || ''
-      return (
-        item.entry_key.toLowerCase().includes(q) ||
-        payload.name?.toLowerCase().includes(q) ||
-        payload.id?.toLowerCase().includes(q) ||
-        catName.toLowerCase().includes(q)
-      )
+      if (!query) return true
+      const catName = names.get(payload.category) || payload.category || ''
+      const subcategoryName =
+        categories
+          .find((category) => category.id === payload.category)
+          ?.subcategories.find((subcategory) => subcategory.id === payload.subcategory)
+          ?.name || ''
+      const searchable = [
+        payload.name,
+        payload.id,
+        item.entry_key,
+        catName,
+        subcategoryName,
+        payload.description,
+        ...(payload.features || []),
+      ]
+      return searchable.some((value) => value?.toLocaleLowerCase('ru').includes(query))
     })
-  }, [entries, filter, categoryFilter, visibilityFilter, names])
+    return result.sort((a, b) => {
+      const left = a.current_revision?.payload
+      const right = b.current_revision?.payload
+      if (!left || !right) return 0
+      if (sortOrder === 'price-asc') {
+        return (left.price ?? Number.POSITIVE_INFINITY) - (right.price ?? Number.POSITIVE_INFINITY)
+      }
+      if (sortOrder === 'price-desc') {
+        return (right.price ?? Number.NEGATIVE_INFINITY) - (left.price ?? Number.NEGATIVE_INFINITY)
+      }
+      return (left.name || left.id).localeCompare(right.name || right.id, 'ru')
+    })
+  }, [entries, filter, categoryFilter, visibilityFilter, sortOrder, names, categories])
 
   const filteredProductIds = useMemo(
     () =>
@@ -153,43 +279,38 @@ export function ProductsEditor() {
   const someFilteredSelected =
     filteredProductIds.some((id) => selectedIds.has(id)) && !allFilteredSelected
 
-  function selectInUrl(productId: string | null) {
-    const params = new URLSearchParams(searchParams.toString())
-    if (productId) params.set('id', productId)
-    else params.delete('id')
-    const qs = params.toString()
-    const base = siteAppPath(siteKey, '/catalog/products')
-    router.replace(qs ? `${base}?${qs}` : base)
-  }
+  const selectInUrl = useCallback(
+    (productId: string | null) => {
+      const params = new URLSearchParams(searchParams.toString())
+      if (productId) params.set('id', productId)
+      else params.delete('id')
+      const queryString = params.toString()
+      const base = siteAppPath(siteKey, '/catalog/products')
+      router.replace(queryString ? base + '?' + queryString : base)
+    },
+    [router, searchParams, siteKey],
+  )
 
   async function load(selectId?: string) {
-    const [loaded, taxonomy] = await Promise.all([
+    const [loaded, taxonomy, assets] = await Promise.all([
       apiFetch<Entry[]>(siteApiPath(siteKey, '/products')),
       apiFetch<{ current_revision: { payload: TaxonomyPayload } | null }>(
         siteApiPath(siteKey, '/catalog/taxonomy'),
       ),
+      apiFetch<MediaAsset[]>(siteApiPath(siteKey, '/media')),
     ])
     setEntries(loaded)
     setCategories(taxonomy.current_revision?.payload.categories || [])
+    setMediaAssets(assets)
     const want = selectId || selectedParam || undefined
-    if (want) {
-      const selected = loaded.find(
-        (item) => item.current_revision?.payload.id === want,
-      )
-      if (selected?.current_revision) {
-        const payload = structuredClone(selected.current_revision.payload)
-        setEntry(selected)
-        setForm(payload)
-        setBaseline(structuredClone(payload))
-        return
-      }
-    }
-    if (!want && loaded[0]?.current_revision) {
-      const payload = structuredClone(loaded[0].current_revision.payload)
-      setEntry(loaded[0])
-      setForm(payload)
-      setBaseline(structuredClone(payload))
-    }
+    if (!want) return
+    const selected = loaded.find((item) => item.current_revision?.payload.id === want)
+    if (!selected?.current_revision) return
+    const payload = normalizeProduct(selected.current_revision.payload)
+    setEntry(selected)
+    setForm(payload)
+    setBaseline(structuredClone(payload))
+    setDrawerOpen(true)
   }
 
   function toggleProductSelection(productId: string, checked: boolean) {
@@ -204,11 +325,8 @@ export function ProductsEditor() {
   function toggleFilteredSelection() {
     setSelectedIds((current) => {
       const next = new Set(current)
-      if (allFilteredSelected) {
-        filteredProductIds.forEach((id) => next.delete(id))
-      } else {
-        filteredProductIds.forEach((id) => next.add(id))
-      }
+      if (allFilteredSelected) filteredProductIds.forEach((id) => next.delete(id))
+      else filteredProductIds.forEach((id) => next.add(id))
       return next
     })
   }
@@ -251,7 +369,9 @@ export function ProductsEditor() {
       setMessage(
         result.updated === 0
           ? 'У выбранных товаров этот статус уже установлен.'
-          : `Статус обновлён для ${formatProductCountAfterPreposition(result.updated)}. Опубликуйте каталог и попросите оператора закрепить новую версию, чтобы изменения появились на сайте.`,
+          : 'Статус обновлён для ' +
+              formatProductCountAfterPreposition(result.updated) +
+              '. Опубликуйте каталог, затем оператор закрепит новую версию на сайте.',
       )
     } catch (error) {
       const err = error as Error & { body?: ApiError; status?: number }
@@ -271,7 +391,7 @@ export function ProductsEditor() {
 
   useEffect(() => {
     setSelectedIds(new Set())
-    void load().catch((error: Error & { body?: ApiError }) => {
+    void load(selectedParam || undefined).catch((error: Error & { body?: ApiError }) => {
       setTone('error')
       setMessage(error.body?.error?.message || error.message)
     })
@@ -283,82 +403,119 @@ export function ProductsEditor() {
     const selected = entries.find(
       (item) => item.current_revision?.payload.id === selectedParam,
     )
-    if (selected?.current_revision && selected.id !== entry?.id) {
-      const payload = structuredClone(selected.current_revision.payload)
-      setEntry(selected)
-      setForm(payload)
-      setBaseline(structuredClone(payload))
-      setMessage('')
-      setSavedFlash(false)
-    }
+    if (!selected?.current_revision || selected.id === entry?.id) return
+    const payload = normalizeProduct(selected.current_revision.payload)
+    setEntry(selected)
+    setForm(payload)
+    setBaseline(structuredClone(payload))
+    setDrawerOpen(true)
+    setMessage('')
+    setSavedFlash(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedParam, entries])
 
-  async function saveDraft() {
-    if (busy) return false
-    if (!entry && !form.id.trim()) {
-      setTone('error')
-      setMessage('Укажите код товара перед первым сохранением.')
-      return false
-    }
-    if (
-      form.price !== undefined &&
-      (!Number.isFinite(form.price) || form.price < 0)
-    ) {
-      setTone('error')
-      setMessage('Цена должна быть неотрицательным числом.')
-      return false
-    }
-    setBusy(true)
-    setMessage('')
-    try {
-      const path = entry
-        ? siteApiPath(siteKey, `/products/${form.id}/revisions`)
-        : siteApiPath(siteKey, '/products')
-      const revision = await apiFetch<Revision>(path, {
-        method: 'POST',
-        body: JSON.stringify({
-          base_revision_id: entry?.current_revision?.id || null,
-          payload: form,
-        }),
-      })
-      await load(form.id)
-      selectInUrl(form.id)
-      setTone('success')
-      setSavedFlash(true)
-      setMessage(
-        `Товар сохранён (черновик #${revision.number}). Опубликуйте каталог, чтобы увидеть на сайте.`,
-      )
-      return true
-    } catch (error) {
-      const err = error as Error & { body?: ApiError; status?: number }
-      if (err.status === 409 && entry) {
-        try {
-          const fresh = await apiFetch<Entry>(
-            siteApiPath(siteKey, `/products/${form.id}`),
-          )
-          if (fresh.current_revision) {
-            setEntry(fresh)
-            setForm(structuredClone(fresh.current_revision.payload))
-            setBaseline(structuredClone(fresh.current_revision.payload))
+  const saveDraft = useCallback(
+    async (snapshot: ProductPayload = form) => {
+      if (savingRef.current || busy) return false
+      const validationMessage = productValidationMessage(snapshot)
+      if (validationMessage) {
+        setTone('info')
+        setMessage(validationMessage)
+        return false
+      }
+      if (
+        snapshot.price !== undefined &&
+        (!Number.isFinite(snapshot.price) || snapshot.price < 0)
+      ) {
+        setTone('error')
+        setMessage('Цена должна быть неотрицательным числом.')
+        return false
+      }
+
+      const payload = {
+        ...structuredClone(snapshot),
+        id: snapshot.id.trim(),
+        features: snapshot.features.map((feature) => feature.trim()).filter(Boolean),
+      }
+      savingRef.current = true
+      setBusy(true)
+      setMessage('')
+      try {
+        const path = entry
+          ? siteApiPath(siteKey, '/products/' + payload.id + '/revisions')
+          : siteApiPath(siteKey, '/products')
+        await apiFetch<Revision>(path, {
+          method: 'POST',
+          body: JSON.stringify({
+            base_revision_id: entry?.current_revision?.id || null,
+            payload,
+          }),
+        })
+        const latestEntries = await apiFetch<Entry[]>(
+          siteApiPath(siteKey, '/products'),
+        )
+        setEntries(latestEntries)
+        const savedEntry = latestEntries.find(
+          (item) => item.current_revision?.payload.id === payload.id,
+        )
+        if (savedEntry) setEntry(savedEntry)
+        setBaseline(structuredClone(payload))
+        setForm((current) =>
+          JSON.stringify(current) === JSON.stringify(snapshot)
+            ? structuredClone(payload)
+            : current,
+        )
+        selectInUrl(payload.id)
+        setTone('success')
+        setSavedFlash(true)
+        return true
+      } catch (error) {
+        const err = error as Error & { body?: ApiError; status?: number }
+        if (err.status === 409 && entry) {
+          try {
+            const fresh = await apiFetch<Entry>(
+              siteApiPath(siteKey, '/products/' + payload.id),
+            )
+            if (fresh.current_revision) {
+              setEntry(fresh)
+              setEntries((current) =>
+                current.map((item) => (item.id === fresh.id ? fresh : item)),
+              )
+              setForm(normalizeProduct(fresh.current_revision.payload))
+              setBaseline(normalizeProduct(fresh.current_revision.payload))
+            }
+            setTone('warning')
+            setMessage('Карточка изменилась в другом окне. Загружена актуальная версия.')
+          } catch {
+            setTone('error')
+            setMessage(err.body?.error?.message || err.message)
           }
-          setTone('warning')
-          setMessage(
-            'Конфликт: загружена актуальная версия. Проверьте и сохраните снова.',
-          )
-        } catch {
+        } else {
           setTone('error')
           setMessage(err.body?.error?.message || err.message)
         }
-      } else {
-        setTone('error')
-        setMessage(err.body?.error?.message || err.message)
+        return false
+      } finally {
+        savingRef.current = false
+        setBusy(false)
       }
-      return false
-    } finally {
-      setBusy(false)
+    },
+    [busy, entry, form, siteKey, selectInUrl],
+  )
+
+  useEffect(() => {
+    if (
+      !dirty ||
+      busy ||
+      Boolean(productValidationMessage(form))
+    ) {
+      return
     }
-  }
+    const timer = window.setTimeout(() => {
+      void saveDraft(form)
+    }, AUTOSAVE_DELAY)
+    return () => window.clearTimeout(timer)
+  }, [dirty, busy, entry, form, saveDraft])
 
   useEffect(() => {
     register({
@@ -366,60 +523,131 @@ export function ProductsEditor() {
       dirty,
       saved: savedFlash && !dirty,
       busy,
-      onSave: () => saveDraft(),
+      autoSave: true,
+      onSave: () => saveDraft(form),
     })
     return () => unregister()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dirty, savedFlash, busy, form, entry, siteKey])
+  }, [dirty, savedFlash, busy, form, entry, siteKey, register, unregister, saveDraft])
 
-  function select(item: Entry) {
+  useEffect(() => {
+    if (!drawerOpen) return
+    closeButtonRef.current?.focus()
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        closeDrawerRef.current()
+        return
+      }
+      if (event.key !== 'Tab' || !drawerRef.current) return
+      const focusable = drawerRef.current.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex="0"]',
+      )
+      if (!focusable.length) return
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      lastTriggerRef.current?.focus()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawerOpen])
+
+  function changeForm(update: (current: ProductPayload) => ProductPayload) {
+    setForm(update)
+    setSavedFlash(false)
+    setMessage('')
+  }
+
+  async function select(item: Entry, trigger?: HTMLElement) {
+    if (busy) return
+    if (dirty && !(await saveDraft(form))) return
+    if (entry?.id === item.id) return
     if (!item.current_revision) return
-    const payload = structuredClone(item.current_revision.payload)
+    if (trigger) lastTriggerRef.current = trigger
+    const payload = normalizeProduct(item.current_revision.payload)
     setEntry(item)
     setForm(payload)
     setBaseline(structuredClone(payload))
-    selectInUrl(item.current_revision.payload.id)
+    setDrawerOpen(true)
+    selectInUrl(payload.id)
     setMessage('')
     setSavedFlash(false)
   }
 
-  function createDraft() {
+  function createDraft(trigger?: HTMLElement) {
+    if (busy) return
+    if (trigger) lastTriggerRef.current = trigger
     setSelectedIds(new Set())
     setEntry(null)
     const empty = emptyProduct()
     setForm(empty)
     setBaseline(structuredClone(empty))
+    setDrawerOpen(true)
     selectInUrl(null)
-    setMessage('Новый товар. Код фиксируется после первого сохранения.')
+    setMessage('')
     setTone('info')
     setSavedFlash(false)
   }
 
-  async function save(event: FormEvent) {
-    event.preventDefault()
-    await saveDraft()
+  async function closeDrawer() {
+    if (busy) return
+    if (dirty && !(await saveDraft(form))) return
+    setDrawerOpen(false)
+    setEntry(null)
+    const empty = emptyProduct()
+    setForm(empty)
+    setBaseline(structuredClone(empty))
+    selectInUrl(null)
+    setMessage('')
+    setSavedFlash(false)
+  }
+
+  closeDrawerRef.current = () => {
+    void closeDrawer()
+  }
+
+  async function moveSelection(offset: -1 | 1) {
+    if (!entry || busy) return
+    const currentIndex = filtered.findIndex((item) => item.id === entry.id)
+    const next = filtered[currentIndex + offset]
+    if (next) await select(next)
   }
 
   async function archive() {
     if (!entry?.current_revision || busy) return
-    if (!window.confirm(`Архивировать товар «${form.name || form.id}»?`)) return
+    if (!window.confirm('Отправить товар «' + (form.name || form.id) + '» в архив?')) return
+    if (dirty && !(await saveDraft(form))) return
     setBusy(true)
     try {
-      await apiFetch(siteApiPath(siteKey, `/products/${form.id}/archive`), {
+      const fresh = await apiFetch<Entry>(
+        siteApiPath(siteKey, '/products/' + form.id),
+      )
+      if (!fresh.current_revision) throw new Error('Не удалось загрузить актуальную карточку.')
+      await apiFetch(siteApiPath(siteKey, '/products/' + form.id + '/archive'), {
         method: 'POST',
         body: JSON.stringify({
-          expected_revision_id: entry.current_revision.id,
+          expected_revision_id: fresh.current_revision.id,
         }),
       })
       setEntry(null)
       setSelectedIds(new Set())
+      setDrawerOpen(false)
       const empty = emptyProduct()
       setForm(empty)
       setBaseline(structuredClone(empty))
       selectInUrl(null)
       await load()
       setTone('success')
-      setMessage('Товар архивирован.')
+      setMessage('Товар отправлен в архив.')
       setSavedFlash(false)
     } catch (error) {
       const err = error as Error & { body?: ApiError }
@@ -430,63 +658,113 @@ export function ProductsEditor() {
     }
   }
 
+  function imageFor(payload?: ProductPayload) {
+    if (!payload) return undefined
+    const ref = payload.gallery?.[0]
+    if (ref) {
+      const asset = mediaAssets.find((item) => item.id === ref.asset_id)
+      const version = asset?.versions.find((item) => item.id === ref.version_id)
+      const variant = version?.variants.find((item) => item.name === ref.variant)
+      if (variant?.url) return variant.url
+    }
+    return payload.image || payload.images?.[0]
+  }
+
+  function categoryLabel(payload?: ProductPayload) {
+    if (!payload?.category) return 'Без категории'
+    return names.get(payload.category) || payload.category
+  }
+
+  function subcategoryLabel(payload?: ProductPayload) {
+    if (!payload?.subcategory) return ''
+    return (
+      categories
+        .find((category) => category.id === payload.category)
+        ?.subcategories.find((subcategory) => subcategory.id === payload.subcategory)
+        ?.name || ''
+    )
+  }
+
+  const currentIndex = entry ? filtered.findIndex((item) => item.id === entry.id) : -1
+
   return (
-    <Panel
-      title="Товары"
-      lead="Новые товары из СБИС скрыты по умолчанию. Чтобы убрать товары категории с сайта, выберите её в фильтре, нажмите «Выбрать все результаты» и примените действие «Скрыть с сайта». После публикации оператор закрепит новую версию на сайте."
-      headingId="products-heading"
-    >
-      {message ? <StatusBanner tone={tone}>{message}</StatusBanner> : null}
-      <div className="sites-toolbar">
+    <Panel title="Товары" headingId="products-heading">
+      <div className={styles.toolbar}>
         <input
           className="input"
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
-          placeholder="Поиск по названию"
+          placeholder="Поиск по товарам"
+          aria-label="Поиск по товарам"
         />
         <Select
           value={categoryFilter}
           onChange={setCategoryFilter}
-          options={[
-            { value: '', label: 'Все категории' },
-            ...categoryOptions,
-          ]}
+          options={[{ value: '', label: 'Все категории' }, ...categoryOptions]}
           placeholder="Все категории"
           aria-label="Фильтр по категории"
+          className={styles.categorySelect}
         />
         <Select
           value={visibilityFilter}
-          onChange={(value) =>
-            setVisibilityFilter(value as 'all' | 'visible' | 'hidden')
-          }
+          onChange={(value) => setVisibilityFilter(value as 'all' | 'visible' | 'hidden')}
           options={[
             { value: 'all', label: 'Все товары' },
-            { value: 'visible', label: 'Для сайта' },
+            { value: 'visible', label: 'На сайте' },
             { value: 'hidden', label: 'Скрытые' },
           ]}
-          placeholder="Все товары"
-          aria-label="Фильтр по видимости на сайте"
+          aria-label="Фильтр по видимости"
+          className={styles.visibilitySelect}
         />
-        <button type="button" className="btn" onClick={createDraft}>
+        <Select
+          value={sortOrder}
+          onChange={(value) => setSortOrder(value as SortOrder)}
+          options={[
+            { value: 'name', label: 'По названию' },
+            { value: 'price-asc', label: 'Сначала дешевле' },
+            { value: 'price-desc', label: 'Сначала дороже' },
+          ]}
+          aria-label="Сортировка товаров"
+          className={styles.sortSelect}
+        />
+        <div className={styles.viewToggle} role="group" aria-label="Вид каталога">
+          <button
+            type="button"
+            className={viewMode === 'table' ? styles.viewActive : ''}
+            aria-pressed={viewMode === 'table'}
+            onClick={() => setViewMode('table')}
+          >
+            Таблица
+          </button>
+          <button
+            type="button"
+            className={viewMode === 'cards' ? styles.viewActive : ''}
+            aria-pressed={viewMode === 'cards'}
+            onClick={() => setViewMode('cards')}
+          >
+            Карточки
+          </button>
+        </div>
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={(event) => createDraft(event.currentTarget)}
+          disabled={busy}
+        >
           Новый товар
         </button>
       </div>
-      <div className="sites-product-selection">
-        <label className="sites-product-selection__select-all">
-          <OfficeCheckbox
-            checked={allFilteredSelected}
-            indeterminate={someFilteredSelected}
-            onChange={toggleFilteredSelection}
-            disabled={filteredProductIds.length === 0 || busy}
-          />
-          <span>Выбрать все результаты: {filteredProductIds.length}</span>
-        </label>
-        <span className="sites-product-selection__count" aria-live="polite">
-          Выбрано {formatProductCount(selectedIds.size)}
-        </span>
-        <div className="sites-product-selection__actions">
-          <label className="sites-product-selection__action">
-            <span>Для выбранных товаров</span>
+
+      {message && !drawerOpen ? <StatusBanner tone={tone}>{message}</StatusBanner> : null}
+
+      {selectedIds.size > 0 ? (
+        <div className={styles.bulkBar}>
+          <span>Выбрано {formatProductCount(selectedIds.size)}</span>
+          <button type="button" className="btn btn-ghost" onClick={toggleFilteredSelection}>
+            {allFilteredSelected ? 'Снять выбор с результатов' : 'Выбрать все результаты'}
+          </button>
+          <label className={styles.bulkAction}>
+            <span>Действие</span>
             <Select
               value={visibilityAction}
               onChange={(value) => setVisibilityAction(value as 'show' | 'hide')}
@@ -500,184 +778,421 @@ export function ProductsEditor() {
           <button
             type="button"
             className="btn btn-primary"
-            disabled={busy || dirty || selectedIds.size === 0}
+            disabled={busy || dirty}
             onClick={() => void updateWebsiteVisibility()}
           >
-            Применить действие
+            Применить
           </button>
-          {selectedIds.size > 0 ? (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={busy}
+            onClick={() => setSelectedIds(new Set())}
+          >
+            Снять выбор
+          </button>
+        </div>
+      ) : null}
+
+      <div className={styles.resultsHead}>
+        <span>{formatProductCount(filtered.length)}</span>
+        <span>Каталог обновляется при публикации</span>
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className={styles.emptyState}>
+          <strong>{entries.length === 0 ? 'В каталоге пока нет товаров' : 'Товары не найдены'}</strong>
+          <span>
+            {entries.length === 0
+              ? 'Создайте первую карточку товара.'
+              : 'Измените запрос или выберите другую категорию.'}
+          </span>
+          {entries.length === 0 ? (
             <button
               type="button"
-              className="btn btn-ghost"
-              disabled={busy}
-              onClick={() => setSelectedIds(new Set())}
+              className="btn btn-primary"
+              onClick={(event) => createDraft(event.currentTarget)}
             >
-              Снять выбор
+              Новый товар
             </button>
           ) : null}
         </div>
-        {dirty ? (
-          <p className="sites-product-selection__hint">
-            Сначала сохраните изменения открытой карточки.
-          </p>
-        ) : null}
-      </div>
-      <div className="sites-split">
-        <div className="sites-picker">
-          {filtered.map((item) => {
-            const payload = item.current_revision?.payload
-            const catLabel = payload
-              ? names.get(payload.category) || payload.category
-              : ''
-            return (
-              <div className="sites-picker__row" key={item.id}>
-                <label className="sites-picker__select">
+      ) : viewMode === 'table' ? (
+        <div className={styles.tableScroll} role="region" aria-label="Товары в таблице" tabIndex={0}>
+          <table className={styles.table}>
+            <thead>
+              <tr>
+                <th scope="col" className={styles.checkboxColumn}>
                   <OfficeCheckbox
-                    checked={Boolean(payload?.id && selectedIds.has(payload.id))}
-                    onChange={(checked) => {
-                      if (payload?.id) {
-                        toggleProductSelection(payload.id, checked)
+                    checked={allFilteredSelected}
+                    indeterminate={someFilteredSelected}
+                    onChange={toggleFilteredSelection}
+                    disabled={busy || filteredProductIds.length === 0}
+                    aria-label="Выбрать все результаты"
+                  />
+                </th>
+                <th scope="col">Товар</th>
+                <th scope="col">Категория</th>
+                <th scope="col">Цена</th>
+                <th scope="col">Видимость</th>
+                <th scope="col" className={styles.arrowColumn} aria-label="Открыть карточку" />
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((item) => {
+                const payload = item.current_revision?.payload
+                if (!payload) return null
+                return (
+                  <tr
+                    key={item.id}
+                    tabIndex={0}
+                    aria-label={'Открыть товар ' + (payload.name || payload.id)}
+                    onClick={() => void select(item)}
+                    onKeyDown={(event) => {
+                      if (event.target !== event.currentTarget) return
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault()
+                        void select(item, event.currentTarget)
                       }
                     }}
-                    aria-label={`Выбрать ${payload?.name || payload?.id || 'товар'}`}
+                    className={entry?.id === item.id ? styles.activeRow : ''}
+                  >
+                    <td
+                      className={styles.checkboxColumn}
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <OfficeCheckbox
+                        checked={selectedIds.has(payload.id)}
+                        onChange={(checked) => toggleProductSelection(payload.id, checked)}
+                        disabled={busy}
+                        aria-label={'Выбрать ' + (payload.name || payload.id)}
+                      />
+                    </td>
+                    <td>
+                      <div className={styles.productIdentity}>
+                        <ProductImage src={imageFor(payload)} name={payload.name} small />
+                        <span>
+                          <strong>{payload.name || 'Без названия'}</strong>
+                          <small>{payload.id}</small>
+                          {payload.description ? (
+                            <small className={styles.descriptionPreview}>
+                              {payload.description}
+                            </small>
+                          ) : null}
+                        </span>
+                      </div>
+                    </td>
+                    <td>
+                      <span>{categoryLabel(payload)}</span>
+                      {subcategoryLabel(payload) ? (
+                        <small className={styles.subcategory}>{subcategoryLabel(payload)}</small>
+                      ) : null}
+                    </td>
+                    <td className={styles.priceCell}>{productPrice(payload.price)}</td>
+                    <td>
+                      <span className={item.website_visible ? styles.visible : styles.hidden}>
+                        {item.website_visible ? 'На сайте' : 'Скрыт'}
+                      </span>
+                    </td>
+                    <td className={styles.arrowColumn}>
+                      <ArrowIcon direction="right" />
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className={styles.cardGrid}>
+          {filtered.map((item) => {
+            const payload = item.current_revision?.payload
+            if (!payload) return null
+            return (
+              <article key={item.id} className={styles.productCard}>
+                <div
+                  className={styles.cardCheckbox}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <OfficeCheckbox
+                    checked={selectedIds.has(payload.id)}
+                    onChange={(checked) => toggleProductSelection(payload.id, checked)}
                     disabled={busy}
+                    aria-label={'Выбрать ' + (payload.name || payload.id)}
                   />
-                </label>
+                </div>
                 <button
                   type="button"
-                  className={`sites-picker__item${entry?.id === item.id ? ' is-active' : ''}`}
-                  onClick={() => select(item)}
+                  className={styles.cardOpen}
+                  onClick={(event) => void select(item, event.currentTarget)}
+                  disabled={busy}
                 >
-                  <strong>{payload?.name || 'Без названия'}</strong>
-                  <div className="sites-picker__meta">
-                    <span
-                      className={`sites-product-visibility${item.website_visible ? ' is-visible' : ''}`}
-                    >
-                      {item.website_visible ? 'Для сайта' : 'Скрыт'}
+                  <ProductImage src={imageFor(payload)} name={payload.name} />
+                  <span className={styles.cardBody}>
+                    <span className={styles.cardTitle}>{payload.name || 'Без названия'}</span>
+                    <span className={styles.cardMeta}>
+                      {categoryLabel(payload)}
+                      {subcategoryLabel(payload) ? ' / ' + subcategoryLabel(payload) : ''}
                     </span>
-                    <span>{catLabel || 'Без категории'}</span>
-                  </div>
+                    {payload.description ? (
+                      <span className={styles.cardDescription}>{payload.description}</span>
+                    ) : null}
+                    {payload.features?.length ? (
+                      <span className={styles.cardFeatures}>
+                        {payload.features.slice(0, 2).join(', ')}
+                      </span>
+                    ) : null}
+                    <span className={styles.cardPrice}>{productPrice(payload.price)}</span>
+                    <span className={item.website_visible ? styles.visible : styles.hidden}>
+                      {item.website_visible ? 'На сайте' : 'Скрыт'}
+                    </span>
+                  </span>
                 </button>
-              </div>
+              </article>
             )
           })}
-          {filtered.length === 0 ? (
-            <p className="empty-hint sites-product-selection__empty">
-              По этим условиям товаров нет.
-            </p>
-          ) : null}
         </div>
-        <form onSubmit={save}>
-          <Field
-            label="Название"
-            value={form.name}
-            onChange={(value) =>
-              setForm((current) => ({ ...current, name: value }))
-            }
+      )}
+
+      {drawerOpen ? (
+        <div className={styles.drawerLayer}>
+          <button
+            type="button"
+            className={styles.backdrop}
+            aria-label="Закрыть карточку товара"
+            onClick={() => void closeDrawer()}
+            disabled={busy}
           />
-          <SelectField
-            label="Категория"
-            value={form.category}
-            onChange={(value) =>
-              setForm((current) => ({
-                ...current,
-                category: value,
-                subcategory: undefined,
-              }))
-            }
-            options={categoryOptions}
-            placeholder="Выберите категорию"
-          />
-          <SelectField
-            label="Подкатегория"
-            value={form.subcategory || ''}
-            onChange={(value) =>
-              setForm((current) => ({
-                ...current,
-                subcategory: value || undefined,
-              }))
-            }
-            options={subcategoryOptions}
-            placeholder="Не указана"
-            disabled={!form.category}
-          />
-          <Field
-            label="Цена"
-            type="number"
-            min={0}
-            step="any"
-            value={form.price === undefined ? '' : String(form.price)}
-            onChange={(value) => {
-              const normalized = value.trim()
-              setForm((current) => ({
-                ...current,
-                price: normalized === '' ? undefined : Number(normalized),
-              }))
-            }}
-          />
-          <Field
-            label="Описание"
-            value={form.description}
-            onChange={(value) =>
-              setForm((current) => ({ ...current, description: value }))
-            }
-            multiline
-          />
-          <Field
-            label="Особенности (по строке)"
-            value={(form.features || []).join('\n')}
-            onChange={(value) =>
-              setForm((current) => ({
-                ...current,
-                features: value
-                  .split('\n')
-                  .map((line) => line.trim())
-                  .filter(Boolean),
-              }))
-            }
-            multiline
-          />
-          <MediaPicker
-            label="Главное фото"
-            value={form.gallery?.[0] || null}
-            onChange={(media) =>
-              setForm((current) => ({
-                ...current,
-                gallery: media ? [media] : [],
-              }))
-            }
-          />
-          {entry ? (
-            <details className="sites-support">
-              <summary>Для поддержки</summary>
-              <Field label="Код (id)" value={form.id} onChange={() => {}} disabled />
-            </details>
-          ) : (
-            <Field
-              label="Код (id)"
-              value={form.id}
-              onChange={(value) =>
-                setForm((current) => ({ ...current, id: value }))
-              }
-            />
-          )}
-          <ActionRow>
-            <button type="submit" className="btn btn-primary" disabled={busy}>
-              Сохранить черновик
-            </button>
-            {entry ? (
-              <button
-                type="button"
-                className="btn btn-danger"
-                disabled={busy}
-                onClick={() => void archive()}
-              >
-                В архив
-              </button>
+          <aside
+            ref={drawerRef}
+            className={styles.drawer}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="product-drawer-title"
+          >
+            <header className={styles.drawerHeader}>
+              <div className={styles.drawerHeading}>
+                <h2 id="product-drawer-title">
+                  {entry ? form.name || form.id : 'Новый товар'}
+                </h2>
+              </div>
+              <div className={styles.drawerActions}>
+                <button
+                  type="button"
+                  className={styles.iconButton}
+                  aria-label="Предыдущий товар"
+                  disabled={busy || currentIndex <= 0}
+                  onClick={() => void moveSelection(-1)}
+                >
+                  <ArrowIcon direction="left" />
+                </button>
+                <button
+                  type="button"
+                  className={styles.iconButton}
+                  aria-label="Следующий товар"
+                  disabled={busy || currentIndex < 0 || currentIndex >= filtered.length - 1}
+                  onClick={() => void moveSelection(1)}
+                >
+                  <ArrowIcon direction="right" />
+                </button>
+                <button
+                  ref={closeButtonRef}
+                  type="button"
+                  className={styles.iconButton}
+                  aria-label="Закрыть карточку"
+                  disabled={busy}
+                  onClick={() => void closeDrawer()}
+                >
+                  <CloseIcon />
+                </button>
+              </div>
+            </header>
+
+            {message ? (
+              <div className={styles.drawerNotice}>
+                <StatusBanner tone={tone}>{message}</StatusBanner>
+              </div>
             ) : null}
-          </ActionRow>
-        </form>
-      </div>
+
+            <form
+              className={styles.drawerBody}
+              onSubmit={(event) => event.preventDefault()}
+            >
+              {!entry ? (
+                <Field
+                  label="Код товара"
+                  value={form.id}
+                  onChange={(value) =>
+                    changeForm((current) => ({ ...current, id: value }))
+                  }
+                />
+              ) : null}
+              <Field
+                label="Название"
+                value={form.name}
+                onChange={(value) =>
+                  changeForm((current) => ({ ...current, name: value }))
+                }
+              />
+              <SelectField
+                label="Категория"
+                value={form.category}
+                onChange={(value) =>
+                  changeForm((current) => ({
+                    ...current,
+                    category: value,
+                    subcategory: undefined,
+                  }))
+                }
+                options={categoryOptions}
+                placeholder="Выберите категорию"
+                disabled={busy}
+              />
+              <SelectField
+                label="Подкатегория"
+                value={form.subcategory || ''}
+                onChange={(value) =>
+                  changeForm((current) => ({
+                    ...current,
+                    subcategory: value || undefined,
+                  }))
+                }
+                options={subcategoryOptions}
+                placeholder="Не указана"
+                disabled={!form.category || busy}
+              />
+              <Field
+                label="Цена"
+                type="number"
+                min={0}
+                step="any"
+                value={form.price === undefined ? '' : String(form.price)}
+                onChange={(value) => {
+                  const normalized = value.trim()
+                  changeForm((current) => ({
+                    ...current,
+                    price: normalized === '' ? undefined : Number(normalized),
+                  }))
+                }}
+              />
+              <Field
+                label="Описание"
+                value={form.description}
+                onChange={(value) =>
+                  changeForm((current) => ({ ...current, description: value }))
+                }
+                multiline
+              />
+
+              <fieldset className={styles.features}>
+                <legend>Особенности</legend>
+                {form.features.map((feature, index) => (
+                  <div className={styles.featureRow} key={'feature-' + index}>
+                    <input
+                      className="input"
+                      value={feature}
+                      aria-label={'Особенность ' + (index + 1)}
+                      onChange={(event) =>
+                        changeForm((current) => ({
+                          ...current,
+                          features: current.features.map((item, itemIndex) =>
+                            itemIndex === index ? event.target.value : item,
+                          ),
+                        }))
+                      }
+                    />
+                    <button
+                      type="button"
+                      className={styles.removeFeature}
+                      aria-label={'Удалить особенность ' + (index + 1)}
+                      onClick={() =>
+                        changeForm((current) => ({
+                          ...current,
+                          features: current.features.filter(
+                            (_, itemIndex) => itemIndex !== index,
+                          ),
+                        }))
+                      }
+                    >
+                      <CloseIcon />
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  className={styles.addFeature}
+                  onClick={() =>
+                    changeForm((current) => ({
+                      ...current,
+                      features: [...current.features, ''],
+                    }))
+                  }
+                  disabled={busy}
+                >
+                  Добавить особенность
+                </button>
+              </fieldset>
+
+              <MediaPicker
+                label="Главное фото"
+                value={form.gallery?.[0] || null}
+                onChange={(media) =>
+                  changeForm((current) => ({
+                    ...current,
+                    gallery: media
+                      ? [
+                          {
+                            ...media,
+                            alt:
+                              media.alt ||
+                              mediaAssets.find((asset) => asset.id === media.asset_id)?.title ||
+                              '',
+                          },
+                        ]
+                      : [],
+                  }))
+                }
+              />
+
+              {entry ? (
+                <details className="sites-support">
+                  <summary>Для поддержки</summary>
+                  <Field
+                    label="Код товара"
+                    value={form.id}
+                    onChange={() => {}}
+                    disabled
+                  />
+                </details>
+              ) : null}
+            </form>
+
+            <footer className={styles.drawerFooter}>
+              <span className={styles.saveState} role="status" aria-live="polite">
+                {busy
+                  ? 'Сохранение…'
+                  : dirty && productValidationMessage(form)
+                    ? productValidationMessage(form)
+                    : dirty
+                      ? 'Изменения сохраняются автоматически'
+                      : savedFlash
+                        ? 'Изменения сохранены'
+                        : 'Автосохранение включено'}
+              </span>
+              {entry ? (
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  disabled={busy}
+                  onClick={() => void archive()}
+                >
+                  В архив
+                </button>
+              ) : null}
+            </footer>
+          </aside>
+        </div>
+      ) : null}
     </Panel>
   )
 }

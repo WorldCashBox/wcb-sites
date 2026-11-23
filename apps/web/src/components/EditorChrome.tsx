@@ -23,6 +23,7 @@ export type EditorChromeState = {
   dirty: boolean
   saved: boolean
   busy: boolean
+  autoSave?: boolean
   onSave: () => Promise<boolean>
   onPreview?: () => Promise<void>
 }
@@ -116,8 +117,15 @@ export function EditorChromeBar() {
     }
   }
 
-  const status =
-    state.dirty
+  const status = state.autoSave
+    ? state.busy
+      ? 'Сохранение изменений…'
+      : state.dirty
+        ? 'Изменения сохраняются автоматически'
+        : state.saved
+          ? 'Изменения сохранены'
+          : null
+    : state.dirty
       ? 'Есть несохранённые изменения'
       : state.saved
         ? 'Черновик сохранён'
@@ -133,14 +141,16 @@ export function EditorChromeBar() {
         </span>
       ) : null}
       <div className="sites-chrome-bar__actions">
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={actionsBusy || !state.dirty}
-          onClick={() => void state.onSave()}
-        >
-          {state.busy ? 'Сохранение…' : 'Сохранить черновик'}
-        </button>
+        {!state.autoSave ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={actionsBusy || !state.dirty}
+            onClick={() => void state.onSave()}
+          >
+            {state.busy ? 'Сохранение…' : 'Сохранить черновик'}
+          </button>
+        ) : null}
         {state.onPreview ? (
           <button
             type="button"
