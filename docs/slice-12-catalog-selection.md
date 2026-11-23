@@ -42,3 +42,10 @@ SBIS sync and bulk upsert only update CMS revisions. They do not select products
 for the website, create releases, or change `CMS_CATALOG_PUBLIC_RELEASE_ID`.
 After a manager saves selection and publishes a catalog release, the operator
 still has to pin that release before the public site changes.
+
+The scoped SBIS machine integration reads the complete active CMS product list,
+including products hidden from the public release. The list endpoint is limited
+to the configured organization and site and does not grant publish or rollback
+permissions. Price and stock updates match exact SBIS IDs, codes, or articles;
+ambiguous matches are skipped and reported. The public catalog snapshot is not
+an input to the CMS sync.

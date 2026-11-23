@@ -85,6 +85,10 @@ HMAC secret must differ from content release and preview secrets.
 `POST .../products/sbis-sync` applies price/stock/name patches in one DB
 transaction. Revisions are created only when payload fields change. Absence from
 a SBIS batch never auto-archives a product. Sync never enqueues a release.
+The website sync reads active product revisions from Sites CMS, including
+hidden entries, pages through the complete SBIS price list, and matches only
+exact SBIS IDs/codes/articles. It does not use name or partial-string matches;
+ambiguous identities are reported and skipped.
 
 ## Boundaries
 

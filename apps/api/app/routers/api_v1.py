@@ -602,6 +602,29 @@ def list_products(
         )
 
 
+@router.get(
+    "/sites/{site_key}/products/sbis-sync-source",
+    response_model=list[EntryOut],
+)
+def list_products_for_sbis_sync(
+    site_key: str,
+    principal: Principal = Depends(require_sbis_sync_edit),
+    settings: Settings = Depends(settings_dep),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    """Expose the current active CMS inventory to the scoped SBIS integration."""
+    assert_sbis_machine_scope(principal, site_key, settings)
+    try:
+        site, content_type, rows = service.list_products(principal.org_id, site_key)
+        return [_entry_out(site, content_type, entry, head) for entry, head in rows]
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+
+
 @router.post("/sites/{site_key}/products", response_model=RevisionOut)
 def create_product(
     site_key: str,
