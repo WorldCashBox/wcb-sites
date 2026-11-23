@@ -23,6 +23,10 @@
   white-space: nowrap;
 }
 
+.removeImage {
+  margin-top: 0.35rem;
+}
+
 .helper {
   margin: 0.2rem 0 0;
   color: var(--muted);

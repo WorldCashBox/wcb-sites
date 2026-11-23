@@ -272,6 +272,19 @@ export function MediaPicker({
           <figcaption>{selectedAsset?.title || value?.alt || 'Главное фото товара'}</figcaption>
         </figure>
       ) : null}
+      {value ? (
+        <button
+          type="button"
+          className={`btn btn-ghost ${styles.removeImage}`}
+          disabled={busy}
+          onClick={() => {
+            onChange(null)
+            setMessage('')
+          }}
+        >
+          Убрать фото из карточки
+        </button>
+      ) : null}
 
       {assets.length > 0 ? (
         <label className="field">
