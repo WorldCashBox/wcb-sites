@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
@@ -1141,12 +1141,15 @@ def get_blog_deployment(
 @router.get("/sites/{site_key}/catalog/releases", response_model=list[ReleaseOut])
 def list_catalog_releases(
     site_key: str,
+    limit: int = Query(default=50, ge=1, le=50),
     principal: Principal = Depends(require_read),
     service: SitesService = Depends(sites_service),
     request_id: str = Depends(request_id_dep),
 ):
     try:
-        rows = service.list_releases(principal.org_id, site_key, stream="catalog")
+        rows = service.list_releases(
+            principal.org_id, site_key, stream="catalog", limit=limit
+        )
     except ServiceError as exc:
         return _error_response(
             status_code=exc.status_code, code=exc.code, message=exc.message,

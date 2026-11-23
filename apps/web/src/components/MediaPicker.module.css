@@ -1,0 +1,103 @@
+.preview {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+}
+
+.preview img {
+  display: block;
+  width: 100%;
+  max-height: 13rem;
+  object-fit: contain;
+}
+
+.preview figcaption {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.helper {
+  margin: -0.35rem 0 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.loadError {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
+}
+
+.dropzone {
+  position: relative;
+  display: grid;
+  min-height: 6rem;
+  align-content: center;
+  justify-items: center;
+  gap: 0.3rem;
+  padding: 0.9rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  color: var(--ink-secondary);
+  text-align: center;
+  cursor: pointer;
+  transition:
+    border-color 120ms var(--ease-color),
+    background-color 120ms var(--ease-color);
+}
+
+.dropzone:hover,
+.dropzone:focus-within,
+.dragging {
+  border-color: var(--brand-500);
+  background: color-mix(in srgb, var(--brand-500) 7%, var(--surface));
+}
+
+.dropzone:focus-within {
+  outline: 2px solid var(--brand-500);
+  outline-offset: 2px;
+}
+
+.dropzone strong {
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.dropzone span {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.fileInput {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.disabled .fileInput {
+  cursor: progress;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dropzone {
+    transition: none;
+  }
+}

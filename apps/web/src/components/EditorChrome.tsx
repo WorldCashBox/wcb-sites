@@ -24,6 +24,7 @@ export type EditorChromeState = {
   saved: boolean
   busy: boolean
   autoSave?: boolean
+  publishPlacement?: 'global' | 'inline'
   onSave: () => Promise<boolean>
   onPreview?: () => Promise<void>
 }
@@ -79,7 +80,7 @@ export function EditorChromeBar() {
   const [error, setError] = useState<ReactNode>('')
 
   const state = chrome?.state
-  if (!state) return null
+  if (!state || state.publishPlacement === 'inline') return null
 
   async function onPublish() {
     if (!state || publishing || previewing) return

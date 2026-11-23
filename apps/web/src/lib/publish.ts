@@ -83,7 +83,7 @@ export async function publishStream(
 
 export function publishConfirmMessage(stream: PublishStream): string {
   if (stream === 'catalog') {
-    return 'Доставить catalog release на сайт? Публичные страницы сменятся только после обновления pin (CMS_CATALOG_PUBLIC_RELEASE_ID).'
+    return 'Отправить текущий каталог на сайт? Публичные страницы обновятся после выбора нового выпуска.'
   }
   if (stream === 'blog') {
     return 'Доставить blog release на сайт? Публичные статьи сменятся только после обновления pin (CMS_BLOG_PUBLIC_RELEASE_ID).'

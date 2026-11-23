@@ -8,13 +8,19 @@ import { siteApiPath, siteAppPath } from '@/lib/site'
 import { Field, Panel, SelectField, StatusBanner } from '@/components/ui'
 import { OfficeCheckbox } from '@/components/OfficeCheckbox'
 import { Select } from '@/components/Select'
-import { MediaPicker, type MediaRef } from '@/components/media-picker'
+import { MediaPicker, type MediaAsset, type MediaRef } from '@/components/media-picker'
 import {
   categoryNameMap,
   type TaxonomyCategory,
   type TaxonomyPayload,
 } from '@/lib/slug'
 import { useEditorChrome } from '@/components/EditorChrome'
+import { publishConfirmMessage, publishStream } from '@/lib/publish'
+import {
+  ACTIVE_RELEASE_STATUSES,
+  RELEASE_POLL_MS,
+  type ReleaseRow,
+} from '@/lib/releases'
 import styles from './ProductsEditor.module.css'
 
 type ProductPayload = {
@@ -37,18 +43,12 @@ type Entry = {
   website_visible: boolean
   current_revision: Revision | null
 }
-type MediaAsset = {
-  id: string
-  title: string
-  versions: Array<{
-    id: string
-    variants: Array<{ name: string; width: number; height: number; url: string }>
-  }>
-}
 type SortOrder = 'name' | 'price-asc' | 'price-desc'
 type ViewMode = 'table' | 'cards'
 
 const AUTOSAVE_DELAY = 750
+const PAGE_SIZE = 50
+const PRODUCT_NUMBER_FORMATTER = new Intl.NumberFormat('ru-RU')
 
 function formatProductCount(count: number) {
   const mod10 = count % 10
@@ -59,7 +59,7 @@ function formatProductCount(count: number) {
       : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)
         ? 'товара'
         : 'товаров'
-  return count + ' ' + noun
+  return PRODUCT_NUMBER_FORMATTER.format(count) + ' ' + noun
 }
 
 function formatProductCountAfterPreposition(count: number) {
@@ -69,7 +69,34 @@ function formatProductCountAfterPreposition(count: number) {
     mod10 >= 1 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)
       ? 'товара'
       : 'товаров'
-  return count + ' ' + noun
+  return PRODUCT_NUMBER_FORMATTER.format(count) + ' ' + noun
+}
+
+function catalogMatchesRelease(
+  entries: Entry[],
+  taxonomyRevisionId: string | null,
+  release: ReleaseRow | null,
+) {
+  if (!taxonomyRevisionId || !release?.items?.length) return false
+
+  const releaseTaxonomy = release.items.find(
+    (item) => item.content_type === 'catalog.taxonomy',
+  )
+  if (releaseTaxonomy?.revision_id !== taxonomyRevisionId) return false
+
+  const currentProducts = entries
+    .filter((item) => item.website_visible && item.current_revision)
+    .map((item) => `${item.entry_key}:${item.current_revision!.id}`)
+    .sort()
+  const releasedProducts = release.items
+    .filter((item) => item.content_type === 'product')
+    .map((item) => `${item.entry_key}:${item.revision_id}`)
+    .sort()
+
+  return (
+    currentProducts.length === releasedProducts.length &&
+    currentProducts.every((item, index) => item === releasedProducts[index])
+  )
 }
 
 function emptyProduct(): ProductPayload {
@@ -185,7 +212,10 @@ export function ProductsEditor() {
 
   const [entries, setEntries] = useState<Entry[]>([])
   const [categories, setCategories] = useState<TaxonomyCategory[]>([])
+  const [taxonomyRevisionId, setTaxonomyRevisionId] = useState<string | null>(null)
   const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>([])
+  const [mediaLoading, setMediaLoading] = useState(true)
+  const [mediaError, setMediaError] = useState('')
   const [entry, setEntry] = useState<Entry | null>(null)
   const [form, setForm] = useState<ProductPayload>(emptyProduct())
   const [baseline, setBaseline] = useState<ProductPayload>(emptyProduct())
@@ -196,6 +226,13 @@ export function ProductsEditor() {
   const [viewMode, setViewMode] = useState<ViewMode>('table')
   const [visibilityAction, setVisibilityAction] = useState<'show' | 'hide'>('hide')
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [currentPage, setCurrentPage] = useState(0)
+  const [catalogLoadState, setCatalogLoadState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [latestRelease, setLatestRelease] = useState<ReleaseRow | null>(null)
+  const [releaseCheckLoading, setReleaseCheckLoading] = useState(true)
+  const [releaseCheckError, setReleaseCheckError] = useState('')
+  const [publishing, setPublishing] = useState(false)
+  const [publishError, setPublishError] = useState('')
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -206,6 +243,7 @@ export function ProductsEditor() {
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const lastTriggerRef = useRef<HTMLElement | null>(null)
   const closeDrawerRef = useRef<() => void>(() => {})
+  const mediaRequestRef = useRef(0)
 
   const names = useMemo(() => categoryNameMap(categories), [categories])
   const categoryOptions = useMemo(
@@ -291,27 +329,60 @@ export function ProductsEditor() {
     [router, searchParams, siteKey],
   )
 
-  async function load(selectId?: string) {
-    const [loaded, taxonomy, assets] = await Promise.all([
-      apiFetch<Entry[]>(siteApiPath(siteKey, '/products')),
-      apiFetch<{ current_revision: { payload: TaxonomyPayload } | null }>(
-        siteApiPath(siteKey, '/catalog/taxonomy'),
-      ),
-      apiFetch<MediaAsset[]>(siteApiPath(siteKey, '/media')),
-    ])
-    setEntries(loaded)
-    setCategories(taxonomy.current_revision?.payload.categories || [])
-    setMediaAssets(assets)
-    const want = selectId || selectedParam || undefined
-    if (!want) return
-    const selected = loaded.find((item) => item.current_revision?.payload.id === want)
-    if (!selected?.current_revision) return
-    const payload = normalizeProduct(selected.current_revision.payload)
-    setEntry(selected)
-    setForm(payload)
-    setBaseline(structuredClone(payload))
-    setDrawerOpen(true)
+  async function load(selectId?: string, initial = false) {
+    if (initial) setCatalogLoadState('loading')
+    try {
+      const [loaded, taxonomy] = await Promise.all([
+        apiFetch<Entry[]>(siteApiPath(siteKey, '/products')),
+        apiFetch<{
+          current_revision: { id: string; payload: TaxonomyPayload } | null
+        }>(siteApiPath(siteKey, '/catalog/taxonomy')),
+      ])
+      setEntries(loaded)
+      setCategories(taxonomy.current_revision?.payload.categories || [])
+      setTaxonomyRevisionId(taxonomy.current_revision?.id || null)
+      if (initial) setCatalogLoadState('ready')
+      const want = selectId || selectedParam || undefined
+      if (!want) return
+      const selected = loaded.find((item) => item.current_revision?.payload.id === want)
+      if (!selected?.current_revision) return
+      const payload = normalizeProduct(selected.current_revision.payload)
+      setEntry(selected)
+      setForm(payload)
+      setBaseline(structuredClone(payload))
+      setDrawerOpen(true)
+    } catch (error) {
+      if (initial) setCatalogLoadState('error')
+      throw error
+    }
   }
+
+  const refreshLatestRelease = useCallback(async () => {
+    const releases = await apiFetch<ReleaseRow[]>(
+      siteApiPath(siteKey, '/catalog/releases?limit=1'),
+    )
+    const latest = releases[0] || null
+    setLatestRelease(latest)
+    setReleaseCheckError('')
+    return latest
+  }, [siteKey])
+
+  const loadMediaAssets = useCallback(async () => {
+    const requestId = ++mediaRequestRef.current
+    setMediaLoading(true)
+    setMediaError('')
+    try {
+      const assets = await apiFetch<MediaAsset[]>(siteApiPath(siteKey, '/media'))
+      if (requestId === mediaRequestRef.current) setMediaAssets(assets)
+    } catch (error) {
+      if (requestId === mediaRequestRef.current) {
+        const err = error as Error & { body?: ApiError }
+        setMediaError(err.body?.error?.message || err.message || 'Не удалось загрузить медиатеку.')
+      }
+    } finally {
+      if (requestId === mediaRequestRef.current) setMediaLoading(false)
+    }
+  }, [siteKey])
 
   function toggleProductSelection(productId: string, checked: boolean) {
     setSelectedIds((current) => {
@@ -391,12 +462,49 @@ export function ProductsEditor() {
 
   useEffect(() => {
     setSelectedIds(new Set())
-    void load(selectedParam || undefined).catch((error: Error & { body?: ApiError }) => {
+    setEntries([])
+    setCategories([])
+    setTaxonomyRevisionId(null)
+    setMessage('')
+    void load(selectedParam || undefined, true).catch((error: Error & { body?: ApiError }) => {
       setTone('error')
       setMessage(error.body?.error?.message || error.message)
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [siteKey])
+
+  useEffect(() => {
+    setLatestRelease(null)
+    setReleaseCheckLoading(true)
+    setReleaseCheckError('')
+    void refreshLatestRelease()
+      .catch((error: Error & { body?: ApiError }) => {
+        setReleaseCheckError(
+          error.body?.error?.message || error.message || 'Не удалось проверить публикацию.',
+        )
+      })
+      .finally(() => setReleaseCheckLoading(false))
+  }, [refreshLatestRelease])
+
+  useEffect(() => {
+    setMediaAssets([])
+    void loadMediaAssets()
+    return () => {
+      mediaRequestRef.current += 1
+    }
+  }, [loadMediaAssets])
+
+  useEffect(() => {
+    if (!latestRelease || !ACTIVE_RELEASE_STATUSES.has(latestRelease.status)) return
+    const timer = window.setInterval(() => {
+      void refreshLatestRelease().catch((error: Error & { body?: ApiError }) => {
+        setReleaseCheckError(
+          error.body?.error?.message || error.message || 'Не удалось проверить публикацию.',
+        )
+      })
+    }, RELEASE_POLL_MS)
+    return () => window.clearInterval(timer)
+  }, [latestRelease, refreshLatestRelease])
 
   useEffect(() => {
     if (!selectedParam || entries.length === 0) return
@@ -524,6 +632,7 @@ export function ProductsEditor() {
       saved: savedFlash && !dirty,
       busy,
       autoSave: true,
+      publishPlacement: 'inline',
       onSave: () => saveDraft(form),
     })
     return () => unregister()
@@ -619,7 +728,11 @@ export function ProductsEditor() {
     if (!entry || busy) return
     const currentIndex = filtered.findIndex((item) => item.id === entry.id)
     const next = filtered[currentIndex + offset]
-    if (next) await select(next)
+    if (next) {
+      const nextIndex = filtered.findIndex((item) => item.id === next.id)
+      setCurrentPage(Math.floor(nextIndex / PAGE_SIZE))
+      await select(next)
+    }
   }
 
   async function archive() {
@@ -686,9 +799,87 @@ export function ProductsEditor() {
   }
 
   const currentIndex = entry ? filtered.findIndex((item) => item.id === entry.id) : -1
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const visiblePage = Math.min(currentPage, pageCount - 1)
+  const visibleEntries = filtered.slice(
+    visiblePage * PAGE_SIZE,
+    (visiblePage + 1) * PAGE_SIZE,
+  )
+  const releaseIsActive = Boolean(
+    latestRelease && ACTIVE_RELEASE_STATUSES.has(latestRelease.status),
+  )
+  const releaseMatchesCurrent = catalogMatchesRelease(
+    entries,
+    taxonomyRevisionId,
+    latestRelease,
+  )
+  const needsPublish =
+    dirty ||
+    !latestRelease ||
+    latestRelease.status !== 'succeeded' ||
+    !releaseMatchesCurrent
+  const publishStatus = releaseCheckLoading
+    ? 'Проверяем публикацию…'
+    : releaseCheckError
+      ? 'Не удалось проверить публикацию'
+      : releaseIsActive
+        ? 'Публикация отправлена…'
+        : latestRelease?.status === 'failed'
+          ? 'Последняя публикация завершилась с ошибкой'
+          : latestRelease?.status === 'unknown'
+            ? 'Нужно проверить публикацию'
+            : !latestRelease
+              ? 'Каталог ещё не публиковали'
+              : needsPublish
+                ? 'Есть изменения к публикации'
+                : 'Нет новых изменений к публикации'
+
+  useEffect(() => {
+    setCurrentPage(0)
+  }, [filter, categoryFilter, visibilityFilter, sortOrder, viewMode])
+
+  useEffect(() => {
+    setCurrentPage((page) => Math.min(page, pageCount - 1))
+  }, [pageCount])
+
+  async function retryLatestReleaseCheck() {
+    setReleaseCheckLoading(true)
+    setReleaseCheckError('')
+    try {
+      await refreshLatestRelease()
+    } catch (error) {
+      const err = error as Error & { body?: ApiError }
+      setReleaseCheckError(
+        err.body?.error?.message || err.message || 'Не удалось проверить публикацию.',
+      )
+    } finally {
+      setReleaseCheckLoading(false)
+    }
+  }
+
+  async function publishCatalog() {
+    if (publishing || busy || releaseCheckLoading || releaseCheckError || !needsPublish) {
+      return
+    }
+    if (!window.confirm(publishConfirmMessage('catalog'))) return
+    setPublishing(true)
+    setPublishError('')
+    try {
+      if (dirty && !(await saveDraft(form))) return
+      const release = await publishStream(siteKey, 'catalog')
+      setLatestRelease(release)
+    } catch (error) {
+      const err = error as Error & { body?: ApiError }
+      setPublishError(
+        err.body?.error?.message || err.message || 'Не удалось отправить каталог на сайт.',
+      )
+    } finally {
+      setPublishing(false)
+    }
+  }
 
   return (
-    <Panel title="Товары" headingId="products-heading">
+    <Panel>
       <div className={styles.toolbar}>
         <input
           className="input"
@@ -795,11 +986,93 @@ export function ProductsEditor() {
       ) : null}
 
       <div className={styles.resultsHead}>
-        <span>{formatProductCount(filtered.length)}</span>
-        <span>Каталог обновляется при публикации</span>
+        <span>
+          {catalogLoadState === 'loading'
+            ? 'Загружаем товары…'
+            : catalogLoadState === 'error'
+              ? 'Каталог недоступен'
+              : formatProductCount(filtered.length)}
+        </span>
+        <div className={styles.publishControls}>
+          <span
+            className={styles.publishStatus}
+            data-state={
+              releaseCheckLoading
+                ? 'checking'
+                : releaseCheckError || latestRelease?.status === 'failed'
+                  ? 'error'
+                  : needsPublish
+                    ? 'changed'
+                    : 'current'
+            }
+            role="status"
+            aria-live="polite"
+          >
+            {publishStatus}
+          </span>
+          {releaseCheckError ? (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => void retryLatestReleaseCheck()}
+              disabled={releaseCheckLoading}
+            >
+              Проверить снова
+            </button>
+          ) : null}
+          {needsPublish && !releaseCheckLoading && !releaseCheckError && !releaseIsActive ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void publishCatalog()}
+              disabled={busy || publishing}
+            >
+              {publishing
+                ? 'Публикация…'
+                : latestRelease?.status === 'failed' || latestRelease?.status === 'unknown'
+                  ? 'Опубликовать снова'
+                  : latestRelease
+                    ? 'Опубликовать изменения'
+                    : 'Опубликовать каталог'}
+            </button>
+          ) : null}
+        </div>
       </div>
 
-      {filtered.length === 0 ? (
+      {publishError ? <StatusBanner tone="error">{publishError}</StatusBanner> : null}
+
+      {catalogLoadState === 'loading' ? (
+        <div className={styles.loadingState} role="status" aria-live="polite">
+          <strong>Проверяем наличие товаров…</strong>
+          <div className={styles.loadingRows} aria-hidden="true">
+            {Array.from({ length: 5 }, (_, index) => (
+              <div className={styles.loadingRow} key={index}>
+                <span />
+                <span />
+                <span />
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : catalogLoadState === 'error' ? (
+        <div className={styles.emptyState}>
+          <strong>Не удалось загрузить каталог</strong>
+          <span>Проверьте подключение и попробуйте ещё раз.</span>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              setMessage('')
+              void load(selectedParam || undefined, true).catch((error: Error & { body?: ApiError }) => {
+                setTone('error')
+                setMessage(error.body?.error?.message || error.message)
+              })
+            }}
+          >
+            Повторить загрузку
+          </button>
+        </div>
+      ) : filtered.length === 0 ? (
         <div className={styles.emptyState}>
           <strong>{entries.length === 0 ? 'В каталоге пока нет товаров' : 'Товары не найдены'}</strong>
           <span>
@@ -839,7 +1112,7 @@ export function ProductsEditor() {
               </tr>
             </thead>
             <tbody>
-              {filtered.map((item) => {
+              {visibleEntries.map((item) => {
                 const payload = item.current_revision?.payload
                 if (!payload) return null
                 return (
@@ -905,7 +1178,7 @@ export function ProductsEditor() {
         </div>
       ) : (
         <div className={styles.cardGrid}>
-          {filtered.map((item) => {
+          {visibleEntries.map((item) => {
             const payload = item.current_revision?.payload
             if (!payload) return null
             return (
@@ -953,6 +1226,35 @@ export function ProductsEditor() {
           })}
         </div>
       )}
+
+      {catalogLoadState === 'ready' && filtered.length > PAGE_SIZE ? (
+        <nav className={styles.pagination} aria-label="Страницы каталога">
+          <span>
+            Страница {PRODUCT_NUMBER_FORMATTER.format(visiblePage + 1)} из{' '}
+            {PRODUCT_NUMBER_FORMATTER.format(pageCount)}
+          </span>
+          <div>
+            <button
+              type="button"
+              className={styles.pageButton}
+              aria-label="Предыдущая страница"
+              disabled={visiblePage === 0}
+              onClick={() => setCurrentPage((page) => Math.max(0, page - 1))}
+            >
+              <ArrowIcon direction="left" />
+            </button>
+            <button
+              type="button"
+              className={styles.pageButton}
+              aria-label="Следующая страница"
+              disabled={visiblePage >= pageCount - 1}
+              onClick={() => setCurrentPage((page) => Math.min(pageCount - 1, page + 1))}
+            >
+              <ArrowIcon direction="right" />
+            </button>
+          </div>
+        </nav>
+      ) : null}
 
       {drawerOpen ? (
         <div className={styles.drawerLayer}>
@@ -1136,6 +1438,10 @@ export function ProductsEditor() {
               <MediaPicker
                 label="Главное фото"
                 value={form.gallery?.[0] || null}
+                assets={mediaAssets}
+                assetsLoading={mediaLoading}
+                assetsError={mediaError}
+                onRetryAssets={loadMediaAssets}
                 onChange={(media) =>
                   changeForm((current) => ({
                     ...current,

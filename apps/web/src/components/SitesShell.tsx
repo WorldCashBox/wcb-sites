@@ -128,7 +128,7 @@ const NAV: NavDef[] = [
 const TITLES: Array<{
   match: (within: string) => boolean
   title: string
-  lead: string
+  lead?: string
   wide?: boolean
 }> = [
   {
@@ -150,7 +150,6 @@ const TITLES: Array<{
   {
     match: (path) => path.startsWith('/catalog/products'),
     title: 'Товары',
-    lead: 'Каталог: названия, описания, фото',
     wide: true,
   },
   {
@@ -283,7 +282,7 @@ export function SitesShell({
       topbarEnd={<TopbarAccount />}
       linkComponent={SoftLink}
     >
-      <p className="page-lead">{meta.lead}</p>
+      {meta.lead ? <p className="page-lead">{meta.lead}</p> : null}
       {children}
     </AppShell>
   )
