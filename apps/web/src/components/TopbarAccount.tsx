@@ -28,6 +28,7 @@ function topbarGivenName(me: AuthMe | null): string {
 /** Loads session and renders shared `@wcb/ui` TopbarAccount. */
 export function TopbarAccount() {
   const [me, setMe] = useState<AuthMe | null>(null)
+  const [logoutError, setLogoutError] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -47,7 +48,8 @@ export function TopbarAccount() {
     try {
       await apiFetch<{ ok: boolean }>('/api/v1/auth/logout', { method: 'POST' })
     } catch {
-      /* still leave the app */
+      setLogoutError('Не удалось завершить выход. Проверьте связь и повторите попытку.')
+      return
     }
     setDevToken(null)
     window.location.href = officeLoginUrl(
@@ -60,6 +62,7 @@ export function TopbarAccount() {
       displayName={topbarGivenName(me)}
       profileHref={`${OFFICE_URL}/profile`}
       onLogout={() => void logout()}
+      extra={logoutError ? <span role="alert">{logoutError}</span> : undefined}
     />
   )
 }

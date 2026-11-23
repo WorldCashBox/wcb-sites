@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
@@ -108,8 +109,39 @@ def auth_me(principal: Principal = Depends(require_read)) -> AuthMeOut:
 
 
 @router.post("/auth/logout")
-def auth_logout(settings: Settings = Depends(settings_dep)) -> JSONResponse:
-    """Clear shared Office cookies for this browser. Does not revoke Office sessions."""
+async def auth_logout(
+    request: Request,
+    settings: Settings = Depends(settings_dep),
+) -> JSONResponse:
+    """Revoke the Office session before clearing shared browser cookies."""
+    cookies = {
+        name: request.cookies[name]
+        for name in (settings.office_access_cookie, settings.office_refresh_cookie)
+        if request.cookies.get(name)
+    }
+    if cookies:
+        try:
+            async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
+                office_response = await client.post(
+                    settings.office_url.rstrip("/") + "/api/v1/auth/logout",
+                    cookies=cookies,
+                    headers={
+                        "Accept": "application/json",
+                        "Origin": settings.sites_web_origin,
+                    },
+                )
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "office_logout_unavailable"},
+            ) from exc
+        if not office_response.is_success:
+            status_code = 403 if office_response.status_code == 403 else 503
+            raise HTTPException(
+                status_code=status_code,
+                detail={"code": "office_logout_failed"},
+            )
+
     response = JSONResponse({"ok": True})
     _clear_office_cookies(response, settings)
     return response

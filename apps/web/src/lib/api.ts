@@ -91,7 +91,146 @@ export function officeLoginUrl(returnUrl: string): string {
   return `${office.replace(/\/$/, '')}/login?next=${next}`
 }
 
-export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+type OfficeAuthContext = {
+  sub: string
+  orgId: string
+}
+
+type OfficeRefreshResult =
+  | { state: 'authenticated'; context: OfficeAuthContext }
+  | { state: 'unauthenticated' }
+  | { state: 'unavailable' }
+
+const OFFICE_URL = (
+  process.env.NEXT_PUBLIC_OFFICE_URL || 'https://office.worldcashbox.ru'
+).replace(/\/$/, '')
+
+let officeAuthContext: OfficeAuthContext | null = null
+let officeRefreshInFlight: Promise<OfficeRefreshResult> | null = null
+let officeContextMismatch = false
+
+const contextChangedError = () =>
+  apiError(
+    409,
+    'session_context_changed',
+    'Сессия пользователя или организации изменилась. Обновите страницу перед продолжением.',
+  )
+
+function authContextFrom(value: unknown): OfficeAuthContext | null {
+  if (!value || typeof value !== 'object') return null
+  const user = value as { id?: unknown; sub?: unknown; org_id?: unknown }
+  const sub = typeof user.sub === 'string' ? user.sub : user.id
+  if (typeof sub !== 'string' || typeof user.org_id !== 'string') return null
+  const normalizedSub = sub.trim()
+  const orgId = user.org_id.trim()
+  if (!normalizedSub || !orgId) return null
+  return { sub: normalizedSub, orgId }
+}
+
+function sameAuthContext(
+  left: OfficeAuthContext | null,
+  right: OfficeAuthContext,
+): boolean {
+  return Boolean(left && left.sub === right.sub && left.orgId === right.orgId)
+}
+
+function apiError(
+  status: number,
+  code: string,
+  message: string,
+  requestId = '',
+): Error & {
+  status: number
+  body: ApiError
+} {
+  const body: ApiError = {
+    error: { code, message, request_id: requestId },
+  }
+  const error = new Error(message) as Error & { status: number; body: ApiError }
+  error.status = status
+  error.body = body
+  return error
+}
+
+async function confirmOfficeContext(): Promise<OfficeRefreshResult> {
+  // A concurrent tab may win refresh-token rotation. Give its new cookie a
+  // moment to arrive before deciding that the user needs to sign in again.
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    let response: Response
+    try {
+      response = await fetch(`${OFFICE_URL}/api/v1/auth/me`, {
+        credentials: 'include',
+        cache: 'no-store',
+      })
+    } catch {
+      return { state: 'unavailable' }
+    }
+
+    if (response.ok) {
+      try {
+        const context = authContextFrom(await response.json())
+        return context
+          ? { state: 'authenticated', context }
+          : { state: 'unavailable' }
+      } catch {
+        return { state: 'unavailable' }
+      }
+    }
+    if (response.status !== 401) return { state: 'unavailable' }
+    if (attempt < 5) {
+      await new Promise((resolve) => setTimeout(resolve, 120))
+    }
+  }
+  return { state: 'unauthenticated' }
+}
+
+async function refreshOfficeSession(): Promise<OfficeRefreshResult> {
+  if (officeRefreshInFlight) return officeRefreshInFlight
+  officeRefreshInFlight = (async () => {
+    let response: Response
+    try {
+      response = await fetch(`${OFFICE_URL}/api/v1/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+      })
+    } catch {
+      return { state: 'unavailable' }
+    }
+
+    if (response.ok || response.status === 401) {
+      return confirmOfficeContext()
+    }
+    // 403 commonly means Office rejected the configured Origin. Keep the CMS
+    // open so a refresh/CORS problem cannot discard the editor state.
+    return { state: 'unavailable' }
+  })()
+  try {
+    return await officeRefreshInFlight
+  } finally {
+    officeRefreshInFlight = null
+  }
+}
+
+function redirectToOfficeLogin(): void {
+  if (typeof window === 'undefined') return
+  window.setTimeout(() => {
+    window.location.href = officeLoginUrl(window.location.href)
+  }, 0)
+}
+
+function isSafeToReplay(method: string): boolean {
+  return method === 'GET' || method === 'HEAD'
+}
+
+export async function apiFetch<T>(
+  path: string,
+  init: RequestInit = {},
+  hasRetried = false,
+): Promise<T> {
+  if (officeContextMismatch && path !== '/api/v1/auth/logout') {
+    throw contextChangedError()
+  }
   const headers = new Headers(init.headers || {})
   if (!headers.has('Content-Type') && init.body) {
     headers.set('Content-Type', 'application/json')
@@ -106,24 +245,49 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     credentials: 'include',
   })
 
+  if (response.status === 401 && !hasRetried && !isDevTokenUiEnabled()) {
+    const previousContext = officeAuthContext
+    const refreshed = await refreshOfficeSession()
+    if (refreshed.state === 'unavailable') {
+      throw apiError(
+        503,
+        'office_auth_unavailable',
+        'Не удалось обновить сессию Office. Страница осталась открыта. Проверьте связь и повторите сохранение.',
+        response.headers.get('x-request-id') || '',
+      )
+    }
+
+    if (refreshed.state === 'unauthenticated') {
+      redirectToOfficeLogin()
+      throw apiError(
+        401,
+        'unauthorized',
+        'Unauthorized',
+        response.headers.get('x-request-id') || '',
+      )
+    }
+
+    const method = (init.method || 'GET').toUpperCase()
+    if (previousContext && !sameAuthContext(previousContext, refreshed.context)) {
+      officeContextMismatch = true
+      throw contextChangedError()
+    }
+    officeAuthContext = refreshed.context
+    if (previousContext === null && !isSafeToReplay(method)) {
+      throw contextChangedError()
+    }
+
+    return apiFetch<T>(path, init, true)
+  }
+
   if (response.status === 401) {
-    if (typeof window !== 'undefined' && !isDevTokenUiEnabled()) {
-      window.location.href = officeLoginUrl(window.location.href)
-    }
-    const error = {
-      error: {
-        code: 'unauthorized',
-        message: 'Unauthorized',
-        request_id: response.headers.get('x-request-id') || '',
-      },
-    } as ApiError
-    const err = new Error(error.error.message) as Error & {
-      status: number
-      body: ApiError
-    }
-    err.status = 401
-    err.body = error
-    throw err
+    if (!isDevTokenUiEnabled()) redirectToOfficeLogin()
+    throw apiError(
+      401,
+      'unauthorized',
+      'Unauthorized',
+      response.headers.get('x-request-id') || '',
+    )
   }
 
   const text = await response.text()
@@ -143,6 +307,14 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     err.status = response.status
     err.body = error
     throw err
+  }
+  if (path === '/api/v1/auth/me') {
+    const nextContext = authContextFrom(data)
+    if (officeAuthContext && nextContext && !sameAuthContext(officeAuthContext, nextContext)) {
+      officeContextMismatch = true
+    } else {
+      officeAuthContext = nextContext
+    }
   }
   return data as T
 }
