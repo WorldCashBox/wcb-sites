@@ -616,7 +616,7 @@ html[data-theme='dark'] .visible {
 }
 
 .drawerNotice {
-  padding: 0.65rem 1rem 0;
+  padding: 0;
 }
 
 .drawerNotice > div {

@@ -725,13 +725,33 @@ export function ProductsEditor() {
 
   async function closeDrawer() {
     if (busy) return
-    if (dirty && !(await saveDraft(form))) return
+    if (!dirty) {
+      resetDrawer()
+      return
+    }
+    if (!entry && productValidationMessage(form)) {
+      if (window.confirm('Новая карточка не сохранена. Закрыть без сохранения?')) {
+        resetDrawer()
+      }
+      return
+    }
+    if (!(await saveDraft(form))) {
+      if (
+        !entry &&
+        window.confirm('Не удалось сохранить новую карточку. Закрыть без сохранения?')
+      ) {
+        resetDrawer()
+      }
+      return
+    }
     resetDrawer()
   }
 
   function discardNewDraft() {
     if (busy || entry) return
-    resetDrawer()
+    if (!dirty || window.confirm('Новая карточка не сохранена. Закрыть без сохранения?')) {
+      resetDrawer()
+    }
   }
 
   closeDrawerRef.current = () => {
@@ -1344,16 +1364,15 @@ export function ProductsEditor() {
               </div>
             </header>
 
-            {message ? (
-              <div className={styles.drawerNotice}>
-                <StatusBanner tone={tone}>{message}</StatusBanner>
-              </div>
-            ) : null}
-
             <form
               className={styles.drawerBody}
               onSubmit={(event) => event.preventDefault()}
             >
+              {message && !validationMessage ? (
+                <div className={styles.drawerNotice}>
+                  <StatusBanner tone={tone}>{message}</StatusBanner>
+                </div>
+              ) : null}
               {!entry ? (
                 <Field
                   label="Код товара"
@@ -1542,7 +1561,7 @@ export function ProductsEditor() {
                         : 'Автосохранение включено'}
               </span>
               <div className={styles.drawerFooterActions}>
-                {!entry ? (
+                {!entry && dirty ? (
                   <button
                     type="button"
                     className="btn btn-ghost"
