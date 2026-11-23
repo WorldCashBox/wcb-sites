@@ -244,6 +244,8 @@ export function ProductsEditor() {
   const lastTriggerRef = useRef<HTMLElement | null>(null)
   const closeDrawerRef = useRef<() => void>(() => {})
   const mediaRequestRef = useRef(0)
+  const productListRef = useRef<HTMLDivElement>(null)
+  const shouldScrollToPageRef = useRef(false)
 
   const names = useMemo(() => categoryNameMap(categories), [categories])
   const categoryOptions = useMemo(
@@ -262,6 +264,7 @@ export function ProductsEditor() {
   }, [categories, form.category])
 
   const dirty = JSON.stringify(form) !== JSON.stringify(baseline)
+  const validationMessage = dirty ? productValidationMessage(form) : ''
 
   const filtered = useMemo(() => {
     const query = filter.trim().toLocaleLowerCase('ru')
@@ -693,7 +696,7 @@ export function ProductsEditor() {
   }
 
   function createDraft(trigger?: HTMLElement) {
-    if (busy) return
+    if (busy || catalogLoadState !== 'ready') return
     if (trigger) lastTriggerRef.current = trigger
     setSelectedIds(new Set())
     setEntry(null)
@@ -707,9 +710,7 @@ export function ProductsEditor() {
     setSavedFlash(false)
   }
 
-  async function closeDrawer() {
-    if (busy) return
-    if (dirty && !(await saveDraft(form))) return
+  function resetDrawer() {
     setDrawerOpen(false)
     setEntry(null)
     const empty = emptyProduct()
@@ -717,7 +718,20 @@ export function ProductsEditor() {
     setBaseline(structuredClone(empty))
     selectInUrl(null)
     setMessage('')
+    setTone('info')
     setSavedFlash(false)
+    window.requestAnimationFrame(() => lastTriggerRef.current?.focus())
+  }
+
+  async function closeDrawer() {
+    if (busy) return
+    if (dirty && !(await saveDraft(form))) return
+    resetDrawer()
+  }
+
+  function discardNewDraft() {
+    if (busy || entry) return
+    resetDrawer()
   }
 
   closeDrawerRef.current = () => {
@@ -730,7 +744,7 @@ export function ProductsEditor() {
     const next = filtered[currentIndex + offset]
     if (next) {
       const nextIndex = filtered.findIndex((item) => item.id === next.id)
-      setCurrentPage(Math.floor(nextIndex / PAGE_SIZE))
+      changePage(Math.floor(nextIndex / PAGE_SIZE))
       await select(next)
     }
   }
@@ -842,6 +856,19 @@ export function ProductsEditor() {
     setCurrentPage((page) => Math.min(page, pageCount - 1))
   }, [pageCount])
 
+  function changePage(page: number) {
+    const nextPage = Math.max(0, Math.min(pageCount - 1, page))
+    if (nextPage === visiblePage) return
+    shouldScrollToPageRef.current = true
+    setCurrentPage(nextPage)
+  }
+
+  useEffect(() => {
+    if (!shouldScrollToPageRef.current) return
+    shouldScrollToPageRef.current = false
+    productListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [visiblePage])
+
   async function retryLatestReleaseCheck() {
     setReleaseCheckLoading(true)
     setReleaseCheckError('')
@@ -892,9 +919,10 @@ export function ProductsEditor() {
           value={categoryFilter}
           onChange={setCategoryFilter}
           options={[{ value: '', label: 'Все категории' }, ...categoryOptions]}
-          placeholder="Все категории"
+          placeholder={catalogLoadState === 'loading' ? 'Загружаем категории…' : 'Все категории'}
           aria-label="Фильтр по категории"
           className={styles.categorySelect}
+          disabled={catalogLoadState !== 'ready'}
         />
         <Select
           value={visibilityFilter}
@@ -940,7 +968,7 @@ export function ProductsEditor() {
           type="button"
           className="btn btn-primary"
           onClick={(event) => createDraft(event.currentTarget)}
-          disabled={busy}
+          disabled={busy || catalogLoadState !== 'ready'}
         >
           Новый товар
         </button>
@@ -1091,7 +1119,13 @@ export function ProductsEditor() {
           ) : null}
         </div>
       ) : viewMode === 'table' ? (
-        <div className={styles.tableScroll} role="region" aria-label="Товары в таблице" tabIndex={0}>
+        <div
+          ref={productListRef}
+          className={styles.tableScroll}
+          role="region"
+          aria-label="Товары в таблице"
+          tabIndex={0}
+        >
           <table className={styles.table}>
             <thead>
               <tr>
@@ -1177,7 +1211,7 @@ export function ProductsEditor() {
           </table>
         </div>
       ) : (
-        <div className={styles.cardGrid}>
+        <div ref={productListRef} className={styles.cardGrid}>
           {visibleEntries.map((item) => {
             const payload = item.current_revision?.payload
             if (!payload) return null
@@ -1239,7 +1273,7 @@ export function ProductsEditor() {
               className={styles.pageButton}
               aria-label="Предыдущая страница"
               disabled={visiblePage === 0}
-              onClick={() => setCurrentPage((page) => Math.max(0, page - 1))}
+              onClick={() => changePage(visiblePage - 1)}
             >
               <ArrowIcon direction="left" />
             </button>
@@ -1248,7 +1282,7 @@ export function ProductsEditor() {
               className={styles.pageButton}
               aria-label="Следующая страница"
               disabled={visiblePage >= pageCount - 1}
-              onClick={() => setCurrentPage((page) => Math.min(pageCount - 1, page + 1))}
+              onClick={() => changePage(visiblePage + 1)}
             >
               <ArrowIcon direction="right" />
             </button>
@@ -1329,6 +1363,11 @@ export function ProductsEditor() {
                   }
                 />
               ) : null}
+              {validationMessage ? (
+                <div className={styles.formValidation}>
+                  <StatusBanner tone="warning">{validationMessage}</StatusBanner>
+                </div>
+              ) : null}
               <Field
                 label="Название"
                 value={form.name}
@@ -1347,8 +1386,14 @@ export function ProductsEditor() {
                   }))
                 }
                 options={categoryOptions}
-                placeholder="Выберите категорию"
-                disabled={busy}
+                placeholder={
+                  catalogLoadState !== 'ready'
+                    ? 'Загружаем категории…'
+                    : categoryOptions.length
+                      ? 'Выберите категорию'
+                      : 'Нет доступных категорий'
+                }
+                disabled={busy || catalogLoadState !== 'ready' || categoryOptions.length === 0}
               />
               <SelectField
                 label="Подкатегория"
@@ -1360,8 +1405,14 @@ export function ProductsEditor() {
                   }))
                 }
                 options={subcategoryOptions}
-                placeholder="Не указана"
-                disabled={!form.category || busy}
+                placeholder={
+                  !form.category
+                    ? 'Сначала выберите категорию'
+                    : subcategoryOptions.length
+                      ? 'Не указана'
+                      : 'Нет подкатегорий'
+                }
+                disabled={!form.category || busy || subcategoryOptions.length === 0}
               />
               <Field
                 label="Цена"
@@ -1474,27 +1525,44 @@ export function ProductsEditor() {
             </form>
 
             <footer className={styles.drawerFooter}>
-              <span className={styles.saveState} role="status" aria-live="polite">
+              <span
+                className={styles.saveState}
+                data-state={validationMessage ? 'error' : 'default'}
+                role="status"
+                aria-live="polite"
+              >
                 {busy
                   ? 'Сохранение…'
-                  : dirty && productValidationMessage(form)
-                    ? productValidationMessage(form)
+                  : validationMessage
+                    ? 'Не сохранено'
                     : dirty
                       ? 'Изменения сохраняются автоматически'
                       : savedFlash
                         ? 'Изменения сохранены'
                         : 'Автосохранение включено'}
               </span>
-              {entry ? (
-                <button
-                  type="button"
-                  className="btn btn-danger"
-                  disabled={busy}
-                  onClick={() => void archive()}
-                >
-                  В архив
-                </button>
-              ) : null}
+              <div className={styles.drawerFooterActions}>
+                {!entry ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={busy}
+                    onClick={discardNewDraft}
+                  >
+                    Закрыть без сохранения
+                  </button>
+                ) : null}
+                {entry ? (
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    disabled={busy}
+                    onClick={() => void archive()}
+                  >
+                    В архив
+                  </button>
+                ) : null}
+              </div>
             </footer>
           </aside>
         </div>

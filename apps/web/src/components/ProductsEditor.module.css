@@ -128,6 +128,11 @@
   background: var(--surface);
 }
 
+.tableScroll,
+.cardGrid {
+  scroll-margin-top: 1rem;
+}
+
 .table {
   width: 100%;
   min-width: 48rem;
@@ -618,6 +623,10 @@ html[data-theme='dark'] .visible {
   margin: 0;
 }
 
+.formValidation > div {
+  margin: 0;
+}
+
 .drawerBody {
   display: flex;
   min-height: 0;
@@ -716,9 +725,21 @@ html[data-theme='dark'] .addFeature {
   background: var(--surface);
 }
 
+.drawerFooterActions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .saveState {
   color: var(--muted);
   font-size: 0.78rem;
+}
+
+.saveState[data-state='error'] {
+  color: var(--danger);
+  font-weight: 600;
 }
 
 @keyframes drawer-in {
@@ -828,6 +849,16 @@ html[data-theme='dark'] .addFeature {
   .drawerFooter {
     padding-right: 0.8rem;
     padding-left: 0.8rem;
+    flex-wrap: wrap;
+  }
+
+  .saveState {
+    flex: 1 1 100%;
+  }
+
+  .drawerFooterActions {
+    width: 100%;
+    justify-content: flex-end;
   }
 }
 

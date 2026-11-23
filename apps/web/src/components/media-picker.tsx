@@ -167,6 +167,7 @@ export function MediaPicker({
     setBusy(true)
     setMessage('Загружаем изображение…')
     setMessageTone('info')
+    let uploadStage: 'intent' | 'storage' | 'complete' | 'refresh' = 'intent'
     try {
       const intent = await apiFetch<UploadIntent>(
         siteApiPath(siteKey, '/media/uploads'),
@@ -181,16 +182,19 @@ export function MediaPicker({
           }),
         },
       )
+      uploadStage = 'storage'
       const uploaded = await fetch(intent.upload_url, {
         method: 'PUT',
         headers: intent.upload_headers,
         body: file,
       })
       if (!uploaded.ok) throw new Error(`Хранилище вернуло HTTP ${uploaded.status}`)
+      uploadStage = 'complete'
       const version = await apiFetch<Version>(
         siteApiPath(siteKey, `/media/uploads/${intent.session_id}/complete`),
         { method: 'POST' },
       )
+      uploadStage = 'refresh'
       if (hasProvidedAssets) await onRetryAssets?.()
       else await loadAssets()
       const variant =
@@ -207,7 +211,20 @@ export function MediaPicker({
       setMessageTone('success')
     } catch (error) {
       const err = error as Error & { body?: ApiError }
-      setMessage(err.body?.error?.message || err.message || 'Не удалось загрузить изображение.')
+      const message = err.body?.error?.message || err.message
+      if (message === 'Failed to fetch') {
+        setMessage(
+          uploadStage === 'storage'
+            ? 'Не удалось передать файл в медиахранилище. Проверьте соединение и повторите загрузку.'
+            : uploadStage === 'complete'
+              ? 'Файл мог загрузиться, но сайт не подтвердил обработку. Обновите медиатеку перед повтором.'
+              : uploadStage === 'refresh'
+                ? 'Фото загружено, но список не обновился. Повторите загрузку медиатеки.'
+                : 'Не удалось связаться с сайтом. Проверьте соединение и повторите загрузку.',
+        )
+      } else {
+        setMessage(message || 'Не удалось загрузить изображение.')
+      }
       setMessageTone('error')
     } finally {
       setBusy(false)
