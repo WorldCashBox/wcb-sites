@@ -83,6 +83,20 @@ function formatProductCountAfterPreposition(count: number) {
   return PRODUCT_NUMBER_FORMATTER.format(count) + ' ' + noun
 }
 
+function formatSbisImportSummary(status: SbisImportStatus) {
+  const created = status.stats?.created
+  const updated = status.stats?.updated
+  if (typeof created !== 'number' || typeof updated !== 'number') {
+    return 'Импорт завершён'
+  }
+  return (
+    'Создано ' +
+    PRODUCT_NUMBER_FORMATTER.format(created) +
+    ', обновлено ' +
+    PRODUCT_NUMBER_FORMATTER.format(updated)
+  )
+}
+
 function catalogMatchesRelease(
   entries: Entry[],
   taxonomyRevisionId: string | null,
@@ -1011,49 +1025,6 @@ export function ProductsEditor() {
 
   return (
     <Panel>
-      {siteKey === 'worldcashbox' ? (
-        <section className={styles.sbisImport} aria-label="Импорт каталога из СБИС">
-          <div className={styles.sbisImportCopy}>
-            <strong>Обновление из СБИС</strong>
-            <p>Обновятся карточки в CMS. Публикация и версия на сайте не изменятся.</p>
-          </div>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={() => void startSbisImport()}
-            disabled={
-              busy || dirty || publishing || sbisImportStarting || sbisImportStatus?.status === 'running'
-            }
-          >
-            {sbisImportStarting
-              ? 'Запускаем…'
-              : sbisImportStatus?.status === 'running'
-                ? 'Импорт выполняется'
-                : 'Обновить из СБИС'}
-          </button>
-          {sbisImportStatus?.status === 'running' ? (
-            <div className={styles.sbisImportProgress}>
-              <span>{sbisImportStatus.message}</span>
-              <progress
-                value={Math.max(0, Math.min(100, sbisImportStatus.percent))}
-                max={100}
-                aria-label="Прогресс импорта из СБИС"
-              />
-            </div>
-          ) : null}
-          {sbisImportStatus?.status === 'done' ? (
-            <StatusBanner tone="success">
-              {sbisImportStatus.message} Публикация каталога и закрепление версии на сайте остаются отдельными действиями.
-            </StatusBanner>
-          ) : null}
-          {sbisImportStatus?.status === 'error' ? (
-            <StatusBanner tone="error">
-              {sbisImportStatus.message || sbisImportStatus.error || 'Импорт из СБИС завершился с ошибкой.'}
-            </StatusBanner>
-          ) : null}
-          {sbisImportError ? <StatusBanner tone="error">{sbisImportError}</StatusBanner> : null}
-        </section>
-      ) : null}
       <div className={styles.toolbar}>
         <input
           className="input"
@@ -1169,6 +1140,41 @@ export function ProductsEditor() {
               : formatProductCount(filtered.length)}
         </span>
         <div className={styles.publishControls}>
+          {siteKey === 'worldcashbox' ? (
+            <div className={styles.sbisImport}>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => void startSbisImport()}
+                disabled={
+                  busy || dirty || publishing || sbisImportStarting || sbisImportStatus?.status === 'running'
+                }
+              >
+                {sbisImportStarting
+                  ? 'Запускаем…'
+                  : sbisImportStatus?.status === 'running'
+                    ? 'Импорт…'
+                    : 'Обновить из СБИС'}
+              </button>
+              {sbisImportStatus?.status === 'running' ? (
+                <div className={styles.sbisImportProgress} role="status" aria-live="polite">
+                  <span>
+                    Импорт {Math.round(Math.max(0, Math.min(100, sbisImportStatus.percent)))}%
+                  </span>
+                  <progress
+                    value={Math.max(0, Math.min(100, sbisImportStatus.percent))}
+                    max={100}
+                    aria-label="Импорт из СБИС"
+                  />
+                </div>
+              ) : null}
+              {sbisImportStatus?.status === 'done' ? (
+                <span className={styles.sbisImportStatus} role="status" aria-live="polite">
+                  {formatSbisImportSummary(sbisImportStatus)}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
           <span
             className={styles.publishStatus}
             data-state={
@@ -1215,6 +1221,12 @@ export function ProductsEditor() {
       </div>
 
       {publishError ? <StatusBanner tone="error">{publishError}</StatusBanner> : null}
+      {sbisImportStatus?.status === 'error' ? (
+        <StatusBanner tone="error">
+          {sbisImportStatus.message || sbisImportStatus.error || 'Импорт из СБИС завершился с ошибкой.'}
+        </StatusBanner>
+      ) : null}
+      {sbisImportError ? <StatusBanner tone="error">{sbisImportError}</StatusBanner> : null}
 
       {catalogLoadState === 'loading' ? (
         <div className={styles.loadingState} role="status" aria-live="polite">

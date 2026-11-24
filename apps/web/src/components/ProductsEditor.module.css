@@ -1,53 +1,31 @@
 .sbisImport {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex: 0 1 auto;
   align-items: center;
-  gap: 0.75rem 1rem;
-  margin-bottom: 1rem;
-  padding: 0.85rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-muted);
-}
-
-.sbisImportCopy {
-  display: grid;
-  gap: 0.2rem;
-  color: var(--ink);
-}
-
-.sbisImportCopy p {
-  margin: 0;
-  color: var(--ink-secondary);
-  font-size: 0.8125rem;
+  gap: 0.45rem;
+  min-width: 0;
 }
 
 .sbisImportProgress {
-  display: grid;
-  grid-column: 1 / -1;
-  gap: 0.35rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
   color: var(--ink-secondary);
-  font-size: 0.8125rem;
+  font-size: 0.75rem;
+  white-space: nowrap;
 }
 
 .sbisImportProgress progress {
-  width: 100%;
-  height: 0.5rem;
+  width: 3.75rem;
+  height: 0.4rem;
   accent-color: var(--brand-500);
 }
 
-.sbisImport > :global(.notice) {
-  grid-column: 1 / -1;
-}
-
-@media (max-width: 38rem) {
-  .sbisImport {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .sbisImport > :global(.btn) {
-    width: 100%;
-  }
+.sbisImportStatus {
+  color: var(--ink-secondary);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .toolbar {
@@ -157,6 +135,16 @@
   align-items: center;
   justify-content: flex-end;
   gap: 0.65rem;
+}
+
+@media (max-width: 60rem) {
+  .resultsHead {
+    align-items: flex-start;
+  }
+
+  .publishControls {
+    flex-wrap: wrap;
+  }
 }
 
 .publishStatus {
@@ -865,11 +853,20 @@ html[data-theme='dark'] .addFeature {
 
   .publishControls {
     width: 100%;
-    justify-content: space-between;
+    justify-content: flex-start;
   }
 
   .publishStatus {
     text-align: left;
+  }
+
+  .sbisImport {
+    flex-wrap: wrap;
+  }
+
+  .sbisImportStatus {
+    flex: 1 1 100%;
+    white-space: normal;
   }
 
   .loadingRow {
