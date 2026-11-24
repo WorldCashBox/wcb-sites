@@ -60,6 +60,10 @@ type SbisImportResponse = { status?: SbisImportStatus; started?: boolean }
 const AUTOSAVE_DELAY = 750
 const PAGE_SIZE = 50
 const PRODUCT_NUMBER_FORMATTER = new Intl.NumberFormat('ru-RU')
+const PRODUCT_VISIBILITY_OPTIONS = [
+  { value: 'visible', label: 'На сайте' },
+  { value: 'hidden', label: 'Скрыт' },
+]
 
 function formatProductCount(count: number) {
   const mod10 = count % 10
@@ -260,6 +264,9 @@ export function ProductsEditor() {
   const [publishError, setPublishError] = useState('')
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [inlineSavingId, setInlineSavingId] = useState<string | null>(null)
+  const [editingPriceId, setEditingPriceId] = useState<string | null>(null)
+  const [priceDraft, setPriceDraft] = useState('')
   const [message, setMessage] = useState('')
   const [tone, setTone] = useState<'info' | 'success' | 'warning' | 'error'>('info')
   const [sbisImportStatus, setSbisImportStatus] = useState<SbisImportStatus | null>(null)
@@ -267,6 +274,9 @@ export function ProductsEditor() {
   const [sbisImportError, setSbisImportError] = useState('')
   const [savedFlash, setSavedFlash] = useState(false)
   const savingRef = useRef(false)
+  const inlineSavingRef = useRef(false)
+  const priceInputRef = useRef<HTMLInputElement>(null)
+  const cancelPriceEditRef = useRef(false)
   const drawerRef = useRef<HTMLElement>(null)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const lastTriggerRef = useRef<HTMLElement | null>(null)
@@ -294,6 +304,12 @@ export function ProductsEditor() {
       .sort((a, b) => a.order - b.order)
       .map((sub) => ({ value: sub.id, label: sub.name }))
   }, [categories, form.category])
+
+  useEffect(() => {
+    if (!editingPriceId) return
+    priceInputRef.current?.focus()
+    priceInputRef.current?.select()
+  }, [editingPriceId])
 
   const dirty = JSON.stringify(form) !== JSON.stringify(baseline)
   const validationMessage = dirty ? productValidationMessage(form) : ''
@@ -413,7 +429,15 @@ export function ProductsEditor() {
   }, [siteKey])
 
   async function startSbisImport() {
-    if (busy || dirty || publishing || sbisImportStarting || sbisImportStatus?.status === 'running') {
+    if (
+      busy ||
+      dirty ||
+      inlineSavingRef.current ||
+      editingPriceId ||
+      publishing ||
+      sbisImportStarting ||
+      sbisImportStatus?.status === 'running'
+    ) {
       return
     }
     setSbisImportStarting(true)
@@ -483,8 +507,171 @@ export function ProductsEditor() {
     })
   }
 
+  async function refreshInlineEntry(item: Entry) {
+    const productId = item.current_revision?.payload.id
+    if (!productId) throw new Error('Не удалось определить код товара.')
+    const fresh = await apiFetch<Entry>(
+      siteApiPath(siteKey, '/products/' + productId),
+    )
+    setEntries((current) =>
+      current.map((currentItem) => (currentItem.id === fresh.id ? fresh : currentItem)),
+    )
+    setEntry((current) => (current?.id === fresh.id ? fresh : current))
+  }
+
+  async function updateInlineProduct(item: Entry, payload: ProductPayload) {
+    const revision = item.current_revision
+    if (!revision || busy || inlineSavingRef.current) return
+    if (JSON.stringify(payload) === JSON.stringify(revision.payload)) {
+      setEditingPriceId((current) => (current === item.id ? null : current))
+      return
+    }
+
+    inlineSavingRef.current = true
+    setInlineSavingId(item.id)
+    setMessage('')
+    try {
+      const savedRevision = await apiFetch<Revision>(
+        siteApiPath(siteKey, '/products/' + payload.id + '/revisions'),
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            base_revision_id: revision.id,
+            payload,
+          }),
+        },
+      )
+      setEntries((current) =>
+        current.map((currentItem) =>
+          currentItem.id === item.id
+            ? { ...currentItem, current_revision: savedRevision }
+            : currentItem,
+        ),
+      )
+      setEntry((current) =>
+        current?.id === item.id
+          ? { ...current, current_revision: savedRevision }
+          : current,
+      )
+      setTone('success')
+      setMessage('Изменение сохранено.')
+      setEditingPriceId((current) => (current === item.id ? null : current))
+    } catch (error) {
+      const err = error as Error & { body?: ApiError; status?: number }
+      if (err.status === 409) {
+        try {
+          await refreshInlineEntry(item)
+          setTone('warning')
+          setMessage('Карточка изменилась. Загружена актуальная версия. Повторите изменение.')
+        } catch (refreshError) {
+          const refreshErr = refreshError as Error & { body?: ApiError }
+          setTone('error')
+          setMessage(refreshErr.body?.error?.message || refreshErr.message)
+        }
+      } else {
+        setTone('error')
+        setMessage(err.body?.error?.message || err.message)
+      }
+      setEditingPriceId((current) => (current === item.id ? null : current))
+    } finally {
+      inlineSavingRef.current = false
+      setInlineSavingId(null)
+    }
+  }
+
+  async function saveInlinePrice(item: Entry, value: string) {
+    const revision = item.current_revision
+    if (!revision) return
+    const normalized = value.trim().replace(',', '.')
+    const price = normalized ? Number(normalized) : undefined
+    if (normalized && (price === undefined || !Number.isFinite(price) || price < 0)) {
+      setTone('error')
+      setMessage('Цена должна быть неотрицательным числом.')
+      return
+    }
+    await updateInlineProduct(item, { ...revision.payload, price })
+  }
+
+  async function updateInlineVisibility(item: Entry, websiteVisible: boolean) {
+    const revision = item.current_revision
+    if (
+      !revision ||
+      item.website_visible === websiteVisible ||
+      busy ||
+      inlineSavingRef.current
+    ) {
+      return
+    }
+
+    inlineSavingRef.current = true
+    setInlineSavingId(item.id)
+    setMessage('')
+    try {
+      await apiFetch<{ updated: number; unchanged: number }>(
+        siteApiPath(siteKey, '/products/visibility'),
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            items: [
+              {
+                product_id: revision.payload.id,
+                expected_revision_id: revision.id,
+                expected_website_visible: item.website_visible,
+                website_visible: websiteVisible,
+              },
+            ],
+          }),
+        },
+      )
+      setEntries((current) =>
+        current.map((currentItem) =>
+          currentItem.id === item.id
+            ? { ...currentItem, website_visible: websiteVisible }
+            : currentItem,
+        ),
+      )
+      setEntry((current) =>
+        current?.id === item.id
+          ? { ...current, website_visible: websiteVisible }
+          : current,
+      )
+      setSelectedIds((current) => {
+        const next = new Set(current)
+        next.delete(revision.payload.id)
+        return next
+      })
+      setTone('success')
+      setMessage('Изменение сохранено.')
+    } catch (error) {
+      const err = error as Error & { body?: ApiError; status?: number }
+      if (err.status === 409) {
+        try {
+          await refreshInlineEntry(item)
+          setTone('warning')
+          setMessage('Карточка изменилась. Загружена актуальная версия. Повторите изменение.')
+        } catch (refreshError) {
+          const refreshErr = refreshError as Error & { body?: ApiError }
+          setTone('error')
+          setMessage(refreshErr.body?.error?.message || refreshErr.message)
+        }
+      } else {
+        setTone('error')
+        setMessage(err.body?.error?.message || err.message)
+      }
+    } finally {
+      inlineSavingRef.current = false
+      setInlineSavingId(null)
+    }
+  }
+
   async function updateWebsiteVisibility() {
-    if (busy || dirty || selectedIds.size === 0) return
+    if (
+      busy ||
+      dirty ||
+      inlineSavingRef.current ||
+      editingPriceId ||
+      selectedIds.size === 0
+    ) return
     const selectedEntries = entries.filter((item) => {
       const id = item.current_revision?.payload.id
       return id ? selectedIds.has(id) : false
@@ -778,7 +965,7 @@ export function ProductsEditor() {
   }
 
   async function select(item: Entry, trigger?: HTMLElement) {
-    if (busy) return
+    if (busy || inlineSavingRef.current || editingPriceId) return
     if (dirty && !(await saveDraft(form))) return
     if (entry?.id === item.id) return
     if (!item.current_revision) return
@@ -1003,7 +1190,15 @@ export function ProductsEditor() {
   }
 
   async function publishCatalog() {
-    if (publishing || busy || releaseCheckLoading || releaseCheckError || !needsPublish) {
+    if (
+      publishing ||
+      busy ||
+      inlineSavingRef.current ||
+      editingPriceId ||
+      releaseCheckLoading ||
+      releaseCheckError ||
+      !needsPublish
+    ) {
       return
     }
     if (!window.confirm(publishConfirmMessage('catalog'))) return
@@ -1348,17 +1543,101 @@ export function ProductsEditor() {
                         </span>
                       </div>
                     </td>
-                    <td>
-                      <span>{categoryLabel(payload)}</span>
+                    <td
+                      className={styles.inlineCell}
+                      onClick={(event) => event.stopPropagation()}
+                      onKeyDown={(event) => event.stopPropagation()}
+                    >
+                      <Select
+                        value={payload.category}
+                        onChange={(value) =>
+                          void updateInlineProduct(item, {
+                            ...payload,
+                            category: value,
+                            subcategory: undefined,
+                          })
+                        }
+                        options={
+                          categoryOptions.some((option) => option.value === payload.category)
+                            ? categoryOptions
+                            : [
+                                {
+                                  value: payload.category,
+                                  label: categoryLabel(payload),
+                                },
+                                ...categoryOptions,
+                              ]
+                        }
+                        aria-label={'Категория товара ' + (payload.name || payload.id)}
+                        className={styles.inlineSelect}
+                        disabled={busy || inlineSavingId !== null || catalogLoadState !== 'ready'}
+                      />
                       {subcategoryLabel(payload) ? (
                         <small className={styles.subcategory}>{subcategoryLabel(payload)}</small>
                       ) : null}
                     </td>
-                    <td className={styles.priceCell}>{productPrice(payload.price)}</td>
-                    <td>
-                      <span className={item.website_visible ? styles.visible : styles.hidden}>
-                        {item.website_visible ? 'На сайте' : 'Скрыт'}
-                      </span>
+                    <td
+                      className={`${styles.priceCell} ${styles.inlineCell}`}
+                      onClick={(event) => event.stopPropagation()}
+                      onKeyDown={(event) => event.stopPropagation()}
+                    >
+                      {editingPriceId === item.id ? (
+                        <input
+                          ref={priceInputRef}
+                          className={styles.inlinePriceInput}
+                          type="text"
+                          inputMode="decimal"
+                          value={priceDraft}
+                          aria-label={'Цена товара ' + (payload.name || payload.id)}
+                          disabled={inlineSavingId !== null}
+                          onChange={(event) => setPriceDraft(event.target.value)}
+                          onBlur={() => {
+                            if (cancelPriceEditRef.current) {
+                              cancelPriceEditRef.current = false
+                              return
+                            }
+                            void saveInlinePrice(item, priceDraft)
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') {
+                              event.preventDefault()
+                              event.currentTarget.blur()
+                            }
+                            if (event.key === 'Escape') {
+                              event.preventDefault()
+                              cancelPriceEditRef.current = true
+                              setEditingPriceId(null)
+                            }
+                          }}
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          className={styles.inlineValue}
+                          disabled={busy || inlineSavingId !== null}
+                          onClick={() => {
+                            setPriceDraft(payload.price === undefined ? '' : String(payload.price))
+                            setEditingPriceId(item.id)
+                          }}
+                          aria-label={'Изменить цену товара ' + (payload.name || payload.id)}
+                        >
+                          {inlineSavingId === item.id ? 'Сохраняем…' : productPrice(payload.price)}
+                        </button>
+                      )}
+                    </td>
+                    <td
+                      className={styles.inlineCell}
+                      onClick={(event) => event.stopPropagation()}
+                      onKeyDown={(event) => event.stopPropagation()}
+                    >
+                      <Select
+                        value={item.website_visible ? 'visible' : 'hidden'}
+                        onChange={(value) => void updateInlineVisibility(item, value === 'visible')}
+                        options={PRODUCT_VISIBILITY_OPTIONS}
+                        aria-label={'Видимость товара ' + (payload.name || payload.id)}
+                        className={styles.inlineSelect}
+                        disabled={busy || inlineSavingId !== null}
+                      />
                     </td>
                     <td className={styles.arrowColumn}>
                       <ArrowIcon direction="right" />

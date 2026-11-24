@@ -294,6 +294,77 @@
   white-space: nowrap;
 }
 
+.inlineCell {
+  min-width: 0;
+}
+
+.inlineSelect {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+
+.inlineSelect :global(.ui-select__trigger) {
+  min-height: 2.35rem;
+  padding: 0.35rem 0.55rem 0.35rem 0.65rem;
+  border-color: transparent;
+  background: transparent;
+  font-size: 0.875rem;
+}
+
+.inlineSelect :global(.ui-select__trigger:hover),
+.inlineSelect :global(.ui-select__trigger:focus-visible),
+.inlineSelect :global(.ui-select__trigger.is-open) {
+  border-color: var(--input-border);
+  background: var(--input-bg);
+}
+
+.inlineValue {
+  display: inline-flex;
+  min-height: 2.35rem;
+  align-items: center;
+  width: 100%;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+}
+
+.inlineValue:hover,
+.inlineValue:focus-visible {
+  border-color: var(--input-border);
+  background: var(--input-bg);
+  outline: none;
+}
+
+.inlineValue:disabled {
+  cursor: wait;
+  opacity: 0.62;
+}
+
+.inlinePriceInput {
+  width: 100%;
+  min-width: 5rem;
+  min-height: 2.35rem;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid var(--brand-600);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--ink);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.inlinePriceInput:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--brand-400) 28%, transparent);
+  outline-offset: 0;
+}
+
 .visible,
 .hidden {
   display: inline-flex;
