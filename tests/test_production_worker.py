@@ -451,6 +451,26 @@ def test_server_deploy_script_has_preflight_and_stop_guards():
     assert "downgrade" not in script.lower()
 
 
+def test_timeweb_deploy_installs_the_release_compose_file():
+    workflow = (ROOT / ".github" / "workflows" / "deploy.yml").read_text(
+        encoding="utf-8"
+    )
+    script = (ROOT / "scripts" / "deploy-timeweb.sh").read_text(encoding="utf-8")
+
+    assert "compose.production.yml scripts/deploy-timeweb.sh" in workflow
+    assert 'test -s "$release/compose.production.yml"' in script
+    assert '"${candidate_compose[@]}" config --quiet' in script
+    backup_command = 'cp -a "$app/compose.production.yml" "$backup/compose.production.yml"'
+    install_command = (
+        'install -m 0644 "$release/compose.production.yml" '
+        '"$app/compose.production.yml.new"'
+    )
+    assert backup_command in script
+    assert install_command in script
+    assert 'mv -f "$app/compose.production.yml.new" "$app/compose.production.yml"' in script
+    assert script.index(backup_command) < script.index(install_command)
+
+
 def test_server_deploy_guards_harness_exists_and_is_executable_contract():
     harness = ROOT / "scripts" / "test-server-deploy-guards.sh"
     assert harness.is_file()

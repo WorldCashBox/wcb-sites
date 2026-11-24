@@ -5,6 +5,7 @@ sha=${1:?release SHA required}
 release=/tmp/sites-release-$sha
 app=/opt/wcb-sites
 backup=/root/backups/sites-deploy-$(date -u +%Y%m%dT%H%M%SZ)-${sha:0:8}
+test -s "$release/compose.production.yml"
 exec 9>/run/lock/wcb-sites-deploy.lock
 flock -n 9 || { echo 'another deploy is running' >&2; exit 1; }
 trap 'rm -rf -- "$release"' EXIT
@@ -19,14 +20,18 @@ gzip -t "$backup/images.tar.gz"
 docker exec wcb-sites-postgres-1 pg_dump -U sites -Fc wcb_sites > "$backup/database.dump"
 test -s "$backup/database.dump"
 docker exec -i wcb-sites-postgres-1 pg_restore -l < "$backup/database.dump" > /dev/null
+candidate_compose=(docker compose --env-file /etc/wcb/sites.env -f "$release/compose.production.yml")
+"${candidate_compose[@]}" config --quiet
 mkdir "$release/web"
 tar xzf "$release/sites-web.tar.gz" -C "$release/web"
 test -s "$release/web/server.js"
 test -d "$release/web/.next/static"
 gzip -dc "$release/sites-image.tar.gz" | docker load
 cd "$app"
-# The existing server compose defines the runtime, networking and secrets. Update
-# only the four API-family image references, leaving the PM2 web service alone.
+# Install the versioned Compose file after the pre-change backup and validation.
+install -m 0644 "$release/compose.production.yml" "$app/compose.production.yml.new"
+mv -f "$app/compose.production.yml.new" "$app/compose.production.yml"
+# Update only the four API-family image references, leaving the PM2 web service alone.
 python3 - "$app/compose.production.yml" "$sha" <<'PY'
 import pathlib, re, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()

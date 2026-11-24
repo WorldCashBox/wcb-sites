@@ -73,7 +73,7 @@ jobs:
         run: |
           set -euo pipefail
           ssh -o StrictHostKeyChecking=yes "$USER@$HOST" "mkdir -m 700 /tmp/sites-release-$SHA"
-          scp -o StrictHostKeyChecking=yes /tmp/sites-image.tar.gz /tmp/sites-web.tar.gz scripts/deploy-timeweb.sh "$USER@$HOST:/tmp/sites-release-$SHA/"
+          scp -o StrictHostKeyChecking=yes /tmp/sites-image.tar.gz /tmp/sites-web.tar.gz compose.production.yml scripts/deploy-timeweb.sh "$USER@$HOST:/tmp/sites-release-$SHA/"
           ssh -o StrictHostKeyChecking=yes "$USER@$HOST" "bash /tmp/sites-release-$SHA/deploy-timeweb.sh $SHA"
       - name: Verify externally
         run: |
