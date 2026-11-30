@@ -29,6 +29,7 @@ from app.models import (
     RELEASE_STREAM_CONTENT,
     Release,
     ReleaseItem,
+    Revision,
     release_delivery_key,
 )
 from app.repositories import (
@@ -607,9 +608,17 @@ class SitesService:
             raise ServiceError(
                 404, "content_type_not_found", "product@1 is not configured for this site"
             )
-        entries = list(
-            self.db.scalars(
-                select(Entry).where(
+        head_id = (
+            select(Revision.id)
+            .where(Revision.org_id == org_id, Revision.entry_id == Entry.id)
+            .order_by(Revision.number.desc())
+            .limit(1)
+            .correlate(Entry)
+            .scalar_subquery()
+        )
+        rows = list(
+            self.db.execute(
+                select(Entry, Revision).outerjoin(Revision, Revision.id == head_id).where(
                     Entry.org_id == org_id,
                     Entry.site_id == site.id,
                     Entry.content_type_id == content_type.id,
@@ -617,7 +626,6 @@ class SitesService:
                 )
             ).all()
         )
-        rows = [(entry, self.revisions.get_head(org_id, entry.id)) for entry in entries]
         return site, content_type, sorted(rows, key=lambda row: row[0].entry_key)
 
     def get_product(self, org_id: str, site_key: str, product_id: str):
