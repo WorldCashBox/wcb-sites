@@ -381,6 +381,9 @@ html[data-theme='dark'] .sites-product-visibility.is-visible {
   padding: .5rem 0 0;
   border-top: 1px solid var(--border);
 }
+.sites-shell .sidebar__foot [data-feedback-launcher] {
+  grid-column: 1 / -1;
+}
 .sites-shell .sidebar__foot .side-nav__link {
   gap: .45rem;
   padding-inline: .4rem;
