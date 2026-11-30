@@ -8,6 +8,9 @@ import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
 import { slugify } from '@/lib/slug'
 import { useEditorChrome } from '@/components/EditorChrome'
 import styles from './TaxonomyEditor.module.css'
+import productStyles from './ProductsEditor.module.css'
+import { publishConfirmMessage, publishStream } from '@/lib/publish'
+import { ACTIVE_RELEASE_STATUSES, RELEASE_POLL_MS, type ReleaseRow } from '@/lib/releases'
 
 type Subcategory = { id: string; name: string; order: number }
 type Category = {
@@ -445,6 +448,15 @@ export function TaxonomyEditor() {
   const [tone, setTone] = useState<'info' | 'success' | 'warning' | 'error'>(
     'info',
   )
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const drawerRef = useRef<HTMLElement>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
+  const lastAutoSave = useRef('')
+  const [latestRelease, setLatestRelease] = useState<ReleaseRow | null>(null)
+  const [releaseLoading, setReleaseLoading] = useState(true)
+  const [releaseError, setReleaseError] = useState('')
+  const [publishing, setPublishing] = useState(false)
   const [showRaw, setShowRaw] = useState(false)
   const [raw, setRaw] = useState('{"categories":[]}')
   const [savedFlash, setSavedFlash] = useState(false)
@@ -510,6 +522,7 @@ export function TaxonomyEditor() {
     const next = emptyCategory(categories.length)
     setCategories((current) => [...current, next])
     setSelectedId('__new__')
+    setDrawerOpen(true)
     setMessage('Укажите название категории. Код заполнится автоматически.')
     setTone('info')
     setSavedFlash(false)
@@ -721,7 +734,7 @@ export function TaxonomyEditor() {
           changes.filter((change) => change.action === 'archive').length
             ? `В архив отправлено ${formatProductCount(changes.filter((change) => change.action === 'archive').length)}.`
             : '',
-          'Опубликуйте каталог и попросите оператора закрепить новую версию, чтобы изменения появились на сайте.',
+
         ]
           .filter(Boolean)
           .join(' '),
@@ -776,11 +789,89 @@ export function TaxonomyEditor() {
       dirty,
       saved: savedFlash && !dirty,
       busy,
+      autoSave: true,
+      publishPlacement: 'inline',
       onSave: () => saveDraft(),
     })
     return () => unregister()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dirty, savedFlash, busy, categories, raw, showRaw, siteKey])
+
+  useEffect(() => {
+    const key = JSON.stringify([categories, productChanges])
+    if (!entry || !dirty || busy || showRaw || pendingRemoval || key === lastAutoSave.current ||
+        categories.some((category) => !category.name.trim() || category.subcategories.some((sub) => !sub.name.trim()))) return
+    const timer = window.setTimeout(() => {
+      lastAutoSave.current = key
+      void saveDraft()
+    }, 750)
+    return () => window.clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [categories, productChanges, dirty, busy, showRaw, pendingRemoval, entry])
+
+  async function checkRelease() {
+    try {
+      const releases = await apiFetch<ReleaseRow[]>(siteApiPath(siteKey, '/catalog/releases?limit=1'))
+      setLatestRelease(releases[0] || null)
+      setReleaseError('')
+    } catch (error) {
+      const err = error as Error & { body?: ApiError }
+      setReleaseError(err.body?.error?.message || err.message)
+    } finally { setReleaseLoading(false) }
+  }
+
+  useEffect(() => {
+    setReleaseLoading(true)
+    void checkRelease()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [siteKey])
+
+  useEffect(() => {
+    if (!latestRelease || !ACTIVE_RELEASE_STATUSES.has(latestRelease.status)) return
+    const timer = window.setInterval(() => void checkRelease(), RELEASE_POLL_MS)
+    return () => window.clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [latestRelease, siteKey])
+
+  useEffect(() => {
+    if (!drawerOpen) return
+    closeRef.current?.focus()
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !pendingRemoval && !busy) (setDrawerOpen(false), openerRef.current?.focus())
+      if (event.key === 'Tab' && !pendingRemoval && drawerRef.current) {
+        const controls = Array.from(drawerRef.current.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), summary, [href]'))
+        const first = controls[0], last = controls[controls.length - 1]
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [drawerOpen, pendingRemoval, busy])
+
+  const releaseActive = !!latestRelease && ACTIVE_RELEASE_STATUSES.has(latestRelease.status)
+  const currentProducts = products.filter((p) => p.website_visible && p.current_revision)
+    .map((p) => `${p.entry_key}:${p.current_revision!.id}`).sort()
+  const releasedProducts = (latestRelease?.items || []).filter((item) => item.content_type === 'product')
+    .map((item) => `${item.entry_key}:${item.revision_id}`).sort()
+  const matchesRelease = !!entry?.current_revision && !!latestRelease?.items?.length &&
+    latestRelease.items.some((item) => item.content_type === 'catalog.taxonomy' && item.revision_id === entry.current_revision?.id) &&
+    currentProducts.length === releasedProducts.length && currentProducts.every((item, i) => item === releasedProducts[i])
+  const needsPublish = dirty || !latestRelease || latestRelease.status !== 'succeeded' || !matchesRelease
+
+  async function publishCatalog() {
+    if (busy || publishing || releaseLoading || releaseError || releaseActive || !needsPublish) return
+    if (!window.confirm(publishConfirmMessage('catalog'))) return
+    setPublishing(true)
+    try {
+      if (dirty && !(await saveDraft())) return
+      setLatestRelease(await publishStream(siteKey, 'catalog'))
+    } catch (error) {
+      const err = error as Error & { body?: ApiError }
+      setTone('error')
+      setMessage(err.body?.error?.message || err.message || 'Не удалось опубликовать каталог.')
+    } finally { setPublishing(false) }
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -823,11 +914,7 @@ export function TaxonomyEditor() {
   })
 
   return (
-    <Panel
-      title="Категории"
-      lead="Сохранение создаёт черновик. Публикация выпускает новую версию каталога. Чтобы изменения появились на сайте, попросите оператора закрепить эту версию."
-      headingId="taxonomy-heading"
-    >
+    <Panel>
       {message ? <StatusBanner tone={tone}>{message}</StatusBanner> : null}
       {reassignedCount + archivedCount > 0 ? (
         <StatusBanner tone="warning">
@@ -853,8 +940,8 @@ export function TaxonomyEditor() {
           </button>
         </StatusBanner>
       ) : null}
-      <div className="sites-toolbar">
-        <button type="button" className="btn" onClick={addCategory}>
+      <div className={styles.toolbar}>
+        <button type="button" className="btn btn-primary" disabled={busy || categories.some((item) => !item.id)} onClick={(event) => { openerRef.current = event.currentTarget; addCategory() }}>
           Новая категория
         </button>
         <button
@@ -867,8 +954,19 @@ export function TaxonomyEditor() {
             }
           }}
         >
-          {showRaw ? 'Редактор дерева' : 'JSON (для поддержки)'}
+          {showRaw ? 'Категории' : 'JSON (для поддержки)'}
         </button>
+      </div>
+
+      <div className={productStyles.resultsHead}>
+        <span>{formatCount(categories.length, 'категория', 'категории', 'категорий')}</span>
+        <div className={productStyles.publishControls}>
+          <span className={productStyles.publishStatus} data-state={releaseError ? 'error' : needsPublish ? 'changed' : 'current'} role="status">
+            {releaseLoading ? 'Проверяем публикацию…' : releaseError ? 'Не удалось проверить публикацию' : releaseActive ? 'Публикация отправлена…' : latestRelease?.status === 'failed' ? 'Последняя публикация завершилась с ошибкой' : !latestRelease ? 'Каталог ещё не публиковали' : needsPublish ? 'Есть изменения к публикации' : 'Нет новых изменений к публикации'}
+          </span>
+          {releaseError ? <button type="button" className="btn btn-ghost" onClick={() => void checkRelease()}>Проверить снова</button> : null}
+          {needsPublish && !releaseLoading && !releaseError && !releaseActive ? <button type="button" className="btn btn-primary" disabled={busy || publishing} onClick={() => void publishCatalog()}>{publishing ? 'Публикация…' : 'Опубликовать изменения'}</button> : null}
+        </div>
       </div>
 
       {showRaw ? (
@@ -891,7 +989,7 @@ export function TaxonomyEditor() {
       ) : (
         <form onSubmit={save}>
           <div className={styles.layout}>
-            <div className={styles.cards} aria-label="?????? ?????????">
+            <div className={styles.cards} aria-label="Список категорий">
               {sorted.length === 0 && (
                 <p className="empty-hint" style={{ padding: '0.75rem' }}>
                   Категорий пока нет
@@ -906,15 +1004,16 @@ export function TaxonomyEditor() {
                   return (change?.action === 'reassign' ? change.category : payload.category) === item.id
                 }).length
                 return (
-                <div key={item.id || 'new'} className={styles.card}>
+                <div key={item.id || 'new'} className={`${productStyles.productCard} ${styles.card}`}>
                   <button
                     type="button"
-                    className={`${styles.cardSelect} ${
+                    className={`${productStyles.cardOpen} ${styles.cardSelect} ${
                       selectedId === item.id || (selectedId === '__new__' && !item.id)
                         ? styles.active : ''
                     }`}
                     aria-pressed={selectedId === item.id || (selectedId === '__new__' && !item.id)}
-                    onClick={() => setSelectedId(item.id || '__new__')}
+                    disabled={busy}
+                    onClick={(event) => { openerRef.current = event.currentTarget; setSelectedId(item.id || '__new__'); setDrawerOpen(true) }}
                   >
                     <strong>{item.name || 'Без названия'}</strong>
                     <div className={styles.meta}>
@@ -924,30 +1023,33 @@ export function TaxonomyEditor() {
                         'подкатегории',
                         'подкатегорий',
                       )}
-                      <span>??? ?????: {formatProductCount(selectedCount)}</span>
+                      <span>Для сайта: {formatProductCount(selectedCount)}</span>
                     </div>
                   </button>
                   {item.id ? (
                     <div className={styles.cardActions}>
                       <button
                         type="button"
-                        className="btn"
-                        aria-label="Выше"
+                        className={productStyles.iconButton}
+                        disabled={busy || index === 0}
+                        aria-label={`Переместить категорию ${item.name} выше`}
                         onClick={() => moveCategory(item.id, -1)}
                       >
                         ↑
                       </button>
                       <button
                         type="button"
-                        className="btn"
-                        aria-label="Ниже"
+                        className={productStyles.iconButton}
+                        disabled={busy || index === sorted.length - 1}
+                        aria-label={`Переместить категорию ${item.name} ниже`}
                         onClick={() => moveCategory(item.id, 1)}
                       >
                         ↓
                       </button>
                       <button
                         type="button"
-                        className="btn btn-danger"
+                        className={productStyles.iconButton}
+                        disabled={busy}
                         aria-label={`Удалить категорию ${item.name}`}
                         onClick={() => removeCategory(item.id)}
                       >
@@ -959,80 +1061,43 @@ export function TaxonomyEditor() {
               )})}
             </div>
 
-            <div className={styles.editor}>
-              {selected ? (
-                <>
-                  <Field
-                    label="Название"
-                    value={selected.name}
-                    onChange={(value) => updateSelected({ name: value })}
-                  />
+          </div>
+          {drawerOpen && selected ? (
+            <div className={productStyles.drawerLayer}>
+              <button type="button" className={productStyles.backdrop} aria-label="Закрыть карточку категории" onClick={() => (setDrawerOpen(false), openerRef.current?.focus())} disabled={busy} />
+              <aside ref={drawerRef} className={productStyles.drawer} role="dialog" aria-modal="true" aria-labelledby="category-drawer-title">
+                <header className={productStyles.drawerHeader}>
+                  <div className={productStyles.drawerHeading}><h2 id="category-drawer-title">{selected.name || 'Новая категория'}</h2></div>
+                  <button ref={closeRef} type="button" className={productStyles.iconButton} aria-label="Закрыть карточку" disabled={busy} onClick={() => (setDrawerOpen(false), openerRef.current?.focus())}>×</button>
+                </header>
+                <fieldset className={`${productStyles.drawerBody} ${styles.fields}`} disabled={busy}>
+                  {message && tone === 'error' ? <StatusBanner tone={tone}>{message}</StatusBanner> : null}
+                  <Field label="Название" value={selected.name} onChange={(value) => updateSelected({ name: value })} />
                   <fieldset className="sites-fieldset">
                     <legend>Подкатегории</legend>
                     {selected.subcategories.map((sub, index) => (
                       <div key={index} className="sites-sub-row">
-                        <Field
-                          label="Название"
-                          value={sub.name}
-                          onChange={(value) =>
-                            updateSub(index, { name: value })
-                          }
-                        />
-                        <details className="sites-support">
-                          <summary>Для поддержки</summary>
-                          <Field
-                            label="Код"
-                            value={sub.id}
-                            onChange={(value) =>
-                              updateSub(index, { id: value })
-                            }
-                          />
+                        <Field label="Название" value={sub.name} onChange={(value) => updateSub(index, { name: value })} />
+                        <details className="sites-support"><summary>Для поддержки</summary>
+                          <Field label="Код" value={sub.id} onChange={(value) => updateSub(index, { id: value })} />
                         </details>
-                        <button
-                          type="button"
-                          className="btn btn-danger"
-                          onClick={() => removeSub(selected.id, sub.id)}
-                        >
-                          Удалить
-                        </button>
+                        <button type="button" className="btn btn-danger" onClick={() => removeSub(selected.id, sub.id)}>Удалить</button>
                       </div>
                     ))}
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={addSubcategory}
-                    >
-                      Добавить подкатегорию
-                    </button>
+                    <button type="button" className="btn" onClick={addSubcategory}>Добавить подкатегорию</button>
                   </fieldset>
-                  <details className="sites-support">
-                    <summary>Для поддержки</summary>
-                    <Field
-                      label="Код (id)"
-                      value={selected.id}
-                      onChange={(value) => updateSelected({ id: value })}
-                    />
-                    <Field
-                      label="Иконка"
-                      value={selected.icon}
-                      onChange={(value) => updateSelected({ icon: value })}
-                    />
+                  <details className="sites-support"><summary>Для поддержки</summary>
+                    <Field label="Код (id)" value={selected.id} onChange={(value) => updateSelected({ id: value })} />
+                    <Field label="Иконка" value={selected.icon} onChange={(value) => updateSelected({ icon: value })} />
                   </details>
-                </>
-              ) : (
-                <p className="empty-hint">Выберите категорию слева</p>
-              )}
-              <ActionRow>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={busy}
-                >
-                  Сохранить черновик
-                </button>
-              </ActionRow>
+                </fieldset>
+                <footer className={productStyles.drawerFooter}>
+                  <span className={productStyles.saveState}>{busy ? 'Сохранение…' : dirty ? (categories.some((category) => !category.name.trim() || category.subcategories.some((sub) => !sub.name.trim())) ? 'Заполните названия' : tone === 'error' ? 'Не удалось сохранить' : 'Изменения сохраняются автоматически')  : savedFlash ? 'Изменения сохранены' : ''}</span>
+                  <button type="submit" className="btn btn-primary" disabled={busy || !dirty}>Сохранить</button>
+                </footer>
+              </aside>
             </div>
-          </div>
+          ) : null}
         </form>
       )}
       {pendingRemoval ? (
