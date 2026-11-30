@@ -885,6 +885,14 @@ class SitesService:
                     raise ServiceError(
                         422, "bulk_upsert_invalid", "Each upsert item must be an object"
                     )
+                item = dict(item)
+                has_expected_revision = "_expected_revision_id" in item
+                expected_revision = item.pop("_expected_revision_id", None)
+                if has_expected_revision and expected_revision is not None:
+                    try:
+                        expected_revision = uuid.UUID(str(expected_revision))
+                    except (ValueError, TypeError, AttributeError):
+                        raise ServiceError(422, "bulk_upsert_invalid", "Invalid expected revision") from None
                 product_id = item.get("id")
                 if not isinstance(product_id, str) or not PRODUCT_ID_RE.fullmatch(product_id):
                     raise ServiceError(422, "product_id_invalid", "Product id is invalid")
@@ -893,6 +901,12 @@ class SitesService:
                     org_id, site.id, content_type.id, entry_key, for_update=True
                 )
                 head = self.revisions.get_head(org_id, entry.id) if entry is not None else None
+                if has_expected_revision and (head.id if head is not None else None) != expected_revision:
+                    raise ServiceError(
+                        409, "revision_conflict", "Product changed during SBIS import; retry the import",
+                        details={"expected": str(expected_revision) if expected_revision else None,
+                                 "actual": str(head.id) if head else None},
+                    )
                 if entry is not None and entry.archived_at is not None:
                     raise ServiceError(
                         409,

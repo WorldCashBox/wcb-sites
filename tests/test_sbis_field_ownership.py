@@ -1,4 +1,6 @@
-from app.services.sites import sbis_owned_changes
+import pytest
+
+from app.services.sites import ServiceError, SitesService, sbis_owned_changes
 from tests.conftest import auth_header, make_token
 
 
@@ -28,3 +30,19 @@ def test_product_revision_enforces_sbis_ownership(client):
     assert denied.json()["error"]["code"] == "sbis_owned_fields"
     allowed = client.post(url, headers=headers, json={"base_revision_id": revision_id, "payload": {**payload, "description": "new"}})
     assert allowed.status_code == 200, allowed.text
+
+
+def test_bulk_import_rejects_stale_product_snapshot(client, db_session):
+    headers = auth_header(make_token(role="admin"))
+    payload = {"id": "race", "name": "Товар", "category": "equipment", "description": "old", "features": [], "gallery": [], "price": 10, "sbisId": "123"}
+    base = "/api/v1/sites/worldcashbox/products"
+    created = client.post(base, headers=headers, json={"base_revision_id": None, "payload": payload})
+    assert created.status_code == 200, created.text
+    revision_id = created.json()["id"]
+    edited = client.post(f"{base}/race/revisions", headers=headers, json={"base_revision_id": revision_id, "payload": {**payload, "description": "new"}})
+    assert edited.status_code == 200, edited.text
+    with pytest.raises(ServiceError) as error:
+        SitesService(db_session).bulk_upsert_products(org_id="wcb", site_key="worldcashbox", actor_sub="sbis", items=[{**payload, "price": 20, "_expected_revision_id": revision_id}], request_id="test")
+    assert error.value.code == "revision_conflict"
+    current = client.get(f"{base}/race", headers=headers)
+    assert current.json()["current_revision"]["payload"]["description"] == "new"
