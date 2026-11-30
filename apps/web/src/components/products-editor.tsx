@@ -376,7 +376,7 @@ export function ProductsEditor() {
       else params.delete('id')
       const queryString = params.toString()
       const base = siteAppPath(siteKey, '/catalog/products')
-      router.replace(queryString ? base + '?' + queryString : base)
+      router.replace(queryString ? base + '?' + queryString : base, { scroll: false })
     },
     [router, searchParams, siteKey],
   )
@@ -931,7 +931,7 @@ export function ProductsEditor() {
 
   useEffect(() => {
     if (!drawerOpen) return
-    closeButtonRef.current?.focus()
+    closeButtonRef.current?.focus({ preventScroll: true })
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         event.preventDefault()
@@ -956,7 +956,7 @@ export function ProductsEditor() {
     document.addEventListener('keydown', onKeyDown)
     return () => {
       document.removeEventListener('keydown', onKeyDown)
-      lastTriggerRef.current?.focus()
+      lastTriggerRef.current?.focus({ preventScroll: true })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drawerOpen])
@@ -1008,7 +1008,7 @@ export function ProductsEditor() {
     setMessage('')
     setTone('info')
     setSavedFlash(false)
-    window.requestAnimationFrame(() => lastTriggerRef.current?.focus())
+    window.requestAnimationFrame(() => lastTriggerRef.current?.focus({ preventScroll: true }))
   }
 
   async function closeDrawer() {
@@ -1511,7 +1511,7 @@ export function ProductsEditor() {
                     key={item.id}
                     tabIndex={0}
                     aria-label={'Открыть товар ' + (payload.name || payload.id)}
-                    onClick={() => void select(item)}
+                    onClick={(event) => void select(item, event.currentTarget)}
                     onKeyDown={(event) => {
                       if (event.target !== event.currentTarget) return
                       if (event.key === 'Enter' || event.key === ' ') {
