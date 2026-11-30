@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from 'react'
 import { ApiError, apiFetch } from '@/lib/api'
 import { useActiveSite } from '@/components/ActiveSite'
 import { siteApiPath } from '@/lib/site'
-import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
+import { Field, Panel, StatusBanner } from '@/components/ui'
 import { slugify } from '@/lib/slug'
 import { useEditorChrome } from '@/components/EditorChrome'
 import styles from './TaxonomyEditor.module.css'
@@ -458,8 +458,6 @@ export function TaxonomyEditor() {
   const [releaseLoading, setReleaseLoading] = useState(true)
   const [releaseError, setReleaseError] = useState('')
   const [publishing, setPublishing] = useState(false)
-  const [showRaw, setShowRaw] = useState(false)
-  const [raw, setRaw] = useState('{"categories":[]}')
   const [savedFlash, setSavedFlash] = useState(false)
 
   const selected =
@@ -471,8 +469,7 @@ export function TaxonomyEditor() {
 
   const dirty =
     JSON.stringify(categories) !== JSON.stringify(baseline) ||
-    Object.keys(productChanges).length > 0 ||
-    (showRaw && raw !== JSON.stringify({ categories: baseline }, null, 2))
+    Object.keys(productChanges).length > 0
 
   async function load(preferId?: string) {
     const [loaded, loadedProducts] = await Promise.all([
@@ -487,7 +484,6 @@ export function TaxonomyEditor() {
     const sorted = [...payload.categories].sort((a, b) => a.order - b.order)
     setCategories(sorted)
     setBaseline(structuredClone(sorted))
-    setRaw(JSON.stringify(payload, null, 2))
     if (preferId && sorted.some((item) => item.id === preferId)) {
       setSelectedId(preferId)
     } else if (sorted.length && (!selectedId || selectedId === '__new__')) {
@@ -689,29 +685,24 @@ export function TaxonomyEditor() {
     setMessage('')
     setToast('')
     try {
-      let payload: TaxonomyPayload
-      if (showRaw) {
-        payload = JSON.parse(raw) as TaxonomyPayload
-      } else {
-        const normalized = ensureIds(categories)
-        for (const cat of normalized) {
-          if (!cat.name.trim()) {
-            throw new Error('У каждой категории нужно название.')
-          }
-          if (!cat.id.trim()) {
-            throw new Error('Не удалось получить код категории из названия.')
-          }
-          if (!cat.icon.trim()) {
-            throw new Error('У каждой категории должна быть иконка.')
-          }
-          for (const sub of cat.subcategories) {
-            if (!sub.name.trim()) {
-              throw new Error('У каждой подкатегории нужно название.')
-            }
+      const normalized = ensureIds(categories)
+      for (const cat of normalized) {
+        if (!cat.name.trim()) {
+          throw new Error('У каждой категории нужно название.')
+        }
+        if (!cat.id.trim()) {
+          throw new Error('Не удалось получить код категории из названия.')
+        }
+        if (!cat.icon.trim()) {
+          throw new Error('У каждой категории должна быть иконка.')
+        }
+        for (const sub of cat.subcategories) {
+          if (!sub.name.trim()) {
+            throw new Error('У каждой подкатегории нужно название.')
           }
         }
-        payload = { categories: normalized }
       }
+      const payload: TaxonomyPayload = { categories: normalized }
       const revision = await apiFetch<Revision>(
         siteApiPath(siteKey, '/catalog/taxonomy/revisions'),
         {
@@ -758,9 +749,6 @@ export function TaxonomyEditor() {
           setTone('error')
           setMessage(err.body?.error?.message || err.message)
         }
-      } else if (error instanceof SyntaxError) {
-        setTone('error')
-        setMessage('Некорректный JSON.')
       } else if (err.body?.error?.code === 'schema_validation_failed') {
         const field = err.body.error.details?.fields?.[0]
         setTone('error')
@@ -800,11 +788,11 @@ export function TaxonomyEditor() {
     })
     return () => unregister()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dirty, savedFlash, busy, categories, raw, showRaw, siteKey])
+  }, [dirty, savedFlash, busy, categories, siteKey])
 
   useEffect(() => {
     const key = JSON.stringify([categories, productChanges])
-    if (!entry || !dirty || busy || showRaw || pendingRemoval || key === lastAutoSave.current ||
+    if (!entry || !dirty || busy || pendingRemoval || key === lastAutoSave.current ||
         categories.some((category) => !category.name.trim() || !category.icon.trim() || category.subcategories.some((sub) => !sub.name.trim()))) return
     const timer = window.setTimeout(() => {
       lastAutoSave.current = key
@@ -812,7 +800,7 @@ export function TaxonomyEditor() {
     }, 750)
     return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [categories, productChanges, dirty, busy, showRaw, pendingRemoval, entry])
+  }, [categories, productChanges, dirty, busy, pendingRemoval, entry])
 
   useEffect(() => {
     if (!toast) return
@@ -934,7 +922,7 @@ export function TaxonomyEditor() {
           товаров попадут в один черновик.
         </StatusBanner>
       ) : null}
-      {unresolvedProducts.length > 0 && !showRaw ? (
+      {unresolvedProducts.length > 0 ? (
         <StatusBanner tone="warning">
           У {formatProductCountInGenitive(unresolvedProducts.length)} нет
           действующей категории или подкатегории.{' '}
@@ -957,10 +945,6 @@ export function TaxonomyEditor() {
           <button type="button" className="btn btn-primary" disabled={busy || categories.some((item) => !item.id)} onClick={(event) => { openerRef.current = event.currentTarget; addCategory() }}>
             Новая категория
           </button>
-          <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => {
-            setShowRaw((value) => !value)
-            if (!showRaw) setRaw(JSON.stringify({ categories }, null, 2))
-          }}>{showRaw ? 'Категории' : 'JSON для поддержки'}</button>
         </div>
         <div className={productStyles.publishControls}>
           <span className={productStyles.publishStatus} data-state={releaseError ? 'error' : needsPublish ? 'changed' : 'current'} role="status">
@@ -970,28 +954,6 @@ export function TaxonomyEditor() {
           {needsPublish && !releaseLoading && !releaseError && !releaseActive ? <button type="button" className="btn btn-primary" disabled={busy || publishing} onClick={() => void publishCatalog()}>{publishing ? 'Публикация…' : 'Опубликовать изменения'}</button> : null}
         </div>
       </div>
-      <div className={productStyles.resultsHead}>
-        <span>{formatCount(categories.length, 'категория', 'категории', 'категорий')}</span>
-      </div>
-
-      {showRaw ? (
-        <form onSubmit={save}>
-          <Field
-            label="categories JSON"
-            value={raw}
-            onChange={(value) => {
-              setRaw(value)
-              setSavedFlash(false)
-            }}
-            multiline
-          />
-          <ActionRow>
-            <button type="submit" className="btn btn-primary" disabled={busy}>
-              Сохранить черновик
-            </button>
-          </ActionRow>
-        </form>
-      ) : (
         <form onSubmit={save}>
           <div className={styles.layout}>
             <div className={styles.cards} aria-label="Список категорий">
@@ -1078,7 +1040,6 @@ export function TaxonomyEditor() {
             </div>
           ) : null}
         </form>
-      )}
       {pendingRemoval ? (
         <CategoryRemovalDialog
           key={
