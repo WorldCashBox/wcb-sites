@@ -141,7 +141,7 @@ function ensureIds(categories: Category[]): Category[] {
     return {
       ...item,
       id,
-      icon: item.icon.trim() || '📦',
+      icon: item.icon.trim(),
       order,
       subcategories: item.subcategories.map((sub, subOrder) => ({
         ...sub,
@@ -445,6 +445,7 @@ export function TaxonomyEditor() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  const [toast, setToast] = useState('')
   const [tone, setTone] = useState<'info' | 'success' | 'warning' | 'error'>(
     'info',
   )
@@ -523,7 +524,7 @@ export function TaxonomyEditor() {
     setCategories((current) => [...current, next])
     setSelectedId('__new__')
     setDrawerOpen(true)
-    setMessage('Укажите название категории. Код заполнится автоматически.')
+    setMessage('Укажите название и иконку категории.')
     setTone('info')
     setSavedFlash(false)
   }
@@ -686,6 +687,7 @@ export function TaxonomyEditor() {
     const changes = Object.values(productChanges)
     setBusy(true)
     setMessage('')
+    setToast('')
     try {
       let payload: TaxonomyPayload
       if (showRaw) {
@@ -698,6 +700,9 @@ export function TaxonomyEditor() {
           }
           if (!cat.id.trim()) {
             throw new Error('Не удалось получить код категории из названия.')
+          }
+          if (!cat.icon.trim()) {
+            throw new Error('У каждой категории должна быть иконка.')
           }
           for (const sub of cat.subcategories) {
             if (!sub.name.trim()) {
@@ -725,7 +730,7 @@ export function TaxonomyEditor() {
       await load(keepId)
       setTone('success')
       setSavedFlash(true)
-      setMessage(
+      setToast(
         [
           `Черновик #${revision.number} сохранён.`,
           changes.filter((change) => change.action === 'reassign').length
@@ -800,7 +805,7 @@ export function TaxonomyEditor() {
   useEffect(() => {
     const key = JSON.stringify([categories, productChanges])
     if (!entry || !dirty || busy || showRaw || pendingRemoval || key === lastAutoSave.current ||
-        categories.some((category) => !category.name.trim() || category.subcategories.some((sub) => !sub.name.trim()))) return
+        categories.some((category) => !category.name.trim() || !category.icon.trim() || category.subcategories.some((sub) => !sub.name.trim()))) return
     const timer = window.setTimeout(() => {
       lastAutoSave.current = key
       void saveDraft()
@@ -808,6 +813,12 @@ export function TaxonomyEditor() {
     return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [categories, productChanges, dirty, busy, showRaw, pendingRemoval, entry])
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(''), 4000)
+    return () => window.clearTimeout(timer)
+  }, [toast])
 
   async function checkRelease() {
     try {
@@ -915,7 +926,8 @@ export function TaxonomyEditor() {
 
   return (
     <Panel>
-      {message ? <StatusBanner tone={tone}>{message}</StatusBanner> : null}
+      {message && tone !== 'success' ? <StatusBanner tone={tone}>{message}</StatusBanner> : null}
+      {toast ? <div className={styles.toast} role="status">{toast}</div> : null}
       {reassignedCount + archivedCount > 0 ? (
         <StatusBanner tone="warning">
           При сохранении {stagedProductActions}. Изменения дерева категорий и
@@ -1005,12 +1017,12 @@ export function TaxonomyEditor() {
                     onClick={(event) => { openerRef.current = event.currentTarget; setSelectedId(item.id || '__new__'); setDrawerOpen(true) }}
                   >
                     <span className={`${productStyles.cardBody} ${styles.cardBody}`}>
-                      <span className={productStyles.cardTitle}>{item.name || 'Без названия'}</span>
+                      <span className={productStyles.cardTitle}>{item.icon} {item.name || 'Без названия'}</span>
                       <span className={productStyles.cardMeta}>{formatCount(item.subcategories.length, 'подкатегория', 'подкатегории', 'подкатегорий')}</span>
                       {item.subcategories.length > 0 ? (
                         <span className={styles.subcategories}>
-                          {item.subcategories.slice(0, 3).map((sub) => sub.name || 'Без названия').join(', ')}
-                          {item.subcategories.length > 3 ? ` и ещё ${item.subcategories.length - 3}` : ''}
+                          {item.subcategories.slice(0, 3).map((sub, index) => <span key={sub.id || index}>{sub.name || 'Без названия'}</span>)}
+                          {item.subcategories.length > 3 ? <span>Ещё {item.subcategories.length - 3}</span> : null}
                         </span>
                       ) : <span className={styles.subcategories}>Подкатегорий пока нет</span>}
                       <span className={styles.count}>Выбрано для публикации: {formatProductCount(selectedCount)}</span>
@@ -1038,7 +1050,10 @@ export function TaxonomyEditor() {
                 </header>
                 <fieldset className={`${productStyles.drawerBody} ${styles.fields}`} disabled={busy}>
                   {message && tone === 'error' ? <StatusBanner tone={tone}>{message}</StatusBanner> : null}
-                  <Field label="Название" value={selected.name} onChange={(value) => updateSelected({ name: value })} />
+                  <div className={styles.categoryFields}>
+                    <Field label="Название" value={selected.name} onChange={(value) => updateSelected({ name: value })} />
+                    <Field label="Иконка" value={selected.icon} onChange={(value) => updateSelected({ icon: value })} />
+                  </div>
                   <fieldset className={styles.subcategoryList}>
                     <legend>Подкатегории</legend>
                     {selected.subcategories.map((sub, index) => (
@@ -1047,20 +1062,13 @@ export function TaxonomyEditor() {
                           <input className="input" aria-label={`Название подкатегории ${index + 1}`} value={sub.name} onChange={(event) => updateSub(index, { name: event.target.value })} />
                           <button type="button" className={styles.removeSub} aria-label={`Удалить подкатегорию ${sub.name || index + 1}`} onClick={() => removeSub(selected.id, sub.id)}>×</button>
                         </div>
-                        <details className={styles.subSupport}><summary>Код для поддержки</summary>
-                          <Field label="Код" value={sub.id} onChange={(value) => updateSub(index, { id: value })} />
-                        </details>
                       </div>
                     ))}
                     <button type="button" className="btn btn-ghost" onClick={addSubcategory}>+ Добавить подкатегорию</button>
                   </fieldset>
-                  <details className="sites-support"><summary>Для поддержки</summary>
-                    <Field label="Код (id)" value={selected.id} onChange={(value) => updateSelected({ id: value })} />
-                    <Field label="Иконка" value={selected.icon} onChange={(value) => updateSelected({ icon: value })} />
-                  </details>
                 </fieldset>
                 <footer className={productStyles.drawerFooter}>
-                  <span className={productStyles.saveState}>{busy ? 'Сохранение…' : dirty ? (categories.some((category) => !category.name.trim() || category.subcategories.some((sub) => !sub.name.trim())) ? 'Заполните названия' : tone === 'error' ? 'Не удалось сохранить' : 'Изменения сохраняются автоматически')  : savedFlash ? 'Изменения сохранены' : ''}</span>
+                  <span className={productStyles.saveState}>{busy ? 'Сохранение…' : dirty ? (categories.some((category) => !category.name.trim() || !category.icon.trim() || category.subcategories.some((sub) => !sub.name.trim())) ? 'Заполните названия и иконку'  : tone === 'error' ? 'Не удалось сохранить' : 'Изменения сохраняются автоматически')  : savedFlash ? 'Изменения сохранены' : ''}</span>
                   <div className={productStyles.drawerFooterActions}>
                     {selected.id ? <button type="button" className="btn btn-danger" disabled={busy} onClick={() => removeCategory(selected.id)}>Удалить категорию</button> : null}
                     {dirty ? <button type="submit" className="btn btn-primary" disabled={busy}>Сохранить</button> : null}
