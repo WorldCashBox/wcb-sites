@@ -108,6 +108,16 @@ production path.
 
 ## Boundaries
 
+### Category editor inventory
+
+The category editor reads `GET .../products/taxonomy-summary` instead of full
+product revisions. The tenant-scoped response contains active entries, visibility,
+revision IDs and numbers, and only product ID, name, category and subcategory.
+Revision IDs remain the concurrency guard for reassignment and archive. The
+product editor and integration endpoints continue to use their existing contracts.
+This reduces response size; it does not paginate the inventory or establish a
+measured improvement in page load time.
+
 Included: schemas, seed, API, editors, import, catalog release/retry/rollback,
 dark receiver, stream isolation tests, production import drill.
 
