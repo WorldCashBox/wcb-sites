@@ -124,7 +124,7 @@ function emptyCategory(order: number): Category {
   return {
     id: '',
     name: '',
-    icon: '',
+    icon: '📦',
     order,
     subcategories: [],
   }
@@ -136,6 +136,7 @@ function ensureIds(categories: Category[]): Category[] {
     return {
       ...item,
       id,
+      icon: item.icon.trim() || '📦',
       order,
       subcategories: item.subcategories.map((sub, subOrder) => ({
         ...sub,
