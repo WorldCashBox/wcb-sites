@@ -39,6 +39,87 @@
   margin: 0.5rem 0;
 }
 
+/* Native-radio segmented choice with a shared, touch-friendly surface. */
+.choice-fieldset {
+  border: 0;
+  margin: 0 0 0.9rem;
+  padding: 0;
+  min-width: 0;
+}
+
+.choice-fieldset__legend {
+  margin-bottom: 0.4rem;
+  color: var(--ink-secondary);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.choice-segment {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+}
+
+.choice-segment > label {
+  position: relative;
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: max(0.25rem, calc(var(--radius) - 0.25rem));
+  color: var(--ink-secondary);
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25;
+  padding: 0.55rem 0.85rem;
+  transition: background-color 140ms var(--ease-color), border-color 140ms var(--ease-color), color 140ms var(--ease-color), box-shadow 140ms var(--ease-out);
+}
+
+.choice-segment > label:hover:not(:has(input:disabled)) {
+  color: var(--ink);
+}
+
+.choice-segment > label.is-selected {
+  border-color: var(--border);
+  background: var(--surface);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+
+.choice-segment input[type="radio"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.choice-segment > label:has(input:focus-visible) {
+  outline: 3px solid color-mix(in srgb, var(--brand-400) 40%, transparent);
+  outline-offset: 2px;
+}
+
+.choice-segment > label:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+@media (max-width: 480px) {
+  .choice-segment { width: 100%; }
+  .choice-segment > label { flex: 1 1 auto; }
+}
+
 /* Buttons: tonal fill, no glow, no hover translate */
 .btn {
   border: 1px solid var(--border-strong);

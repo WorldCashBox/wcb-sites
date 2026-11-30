@@ -37,6 +37,7 @@ export type AppShellNavItem = {
   icon?: ReactNode
   /** Optional count/status chip after the label (e.g. inbox attention). */
   badge?: ReactNode
+  action?: ReactNode
   active?: boolean
   external?: boolean
   href?: string
@@ -47,6 +48,8 @@ export type AppShellProps = {
   brand: ReactNode
   /** Full-width controls below the brand, such as a site picker. */
   brandExtra?: ReactNode
+  navGroups?: { id: string; label: string; items: AppShellNavItem[]; defaultOpen?: boolean }[]
+  footerItem?: AppShellNavItem
   nav: AppShellNavItem[]
   title?: string
   topbarExtra?: ReactNode
@@ -186,7 +189,6 @@ function NavList({
   linkComponent?: ComponentType<AppShellLinkProps>
 }) {
   return (
-    <nav className="side-nav" aria-label="Модули">
       <ul className="side-nav__list">
         {items.map((item) => {
           const className = `side-nav__link${item.active ? ' is-active' : ''}${
@@ -228,7 +230,7 @@ function NavList({
             const useSoftNav = Boolean(LinkComponent) && !item.external
             if (useSoftNav && LinkComponent) {
               return (
-                <li key={item.id}>
+                <li key={item.id} className={item.action ? "side-nav__row" : undefined}>
                   <LinkComponent
                     className={className}
                     href={item.href}
@@ -237,11 +239,12 @@ function NavList({
                   >
                     {body}
                   </LinkComponent>
+                  {item.action}
                 </li>
               )
             }
             return (
-              <li key={item.id}>
+              <li key={item.id} className={item.action ? "side-nav__row" : undefined}>
                 <a
                   className={className}
                   href={item.href}
@@ -257,12 +260,13 @@ function NavList({
                 >
                   {body}
                 </a>
+                {item.action}
               </li>
             )
           }
 
           return (
-            <li key={item.id}>
+            <li key={item.id} className={item.action ? "side-nav__row" : undefined}>
               <button
                 type="button"
                 className={className}
@@ -274,11 +278,11 @@ function NavList({
               >
                 {body}
               </button>
+              {item.action}
             </li>
           )
         })}
       </ul>
-    </nav>
   )
 }
 
@@ -290,6 +294,8 @@ export function AppShell({
   brand,
   brandExtra,
   nav,
+  navGroups,
+  footerItem,
   title,
   topbarExtra,
   topbarEnd,
@@ -316,12 +322,12 @@ export function AppShell({
       'sites.worldcashbox.ru': 'sites',
       'chat.worldcashbox.ru': 'chat',
     }
-    const module = origins[location.hostname]
-    if (!module || document.querySelector('script[data-wcb-feedback]')) return
+    const feedbackModule = origins[location.hostname]
+    if (!feedbackModule || document.querySelector('script[data-wcb-feedback]')) return
     const script = document.createElement('script')
     script.src = 'https://office.worldcashbox.ru/office-feedback.js'
     script.dataset.wcbFeedback = 'true'
-    script.dataset.module = module
+    script.dataset.module = feedbackModule
     script.async = true
     document.body.append(script)
   }, [])
@@ -400,16 +406,47 @@ export function AppShell({
     if (overlay) closeOverlay()
   }
 
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
+  const groups = navGroups?.filter(group => group.items.length)
+  const currentGroup = groups?.find(group => group.items.some(item => item.active))
+  const currentId = currentGroup?.id
+  const currentItemId = currentGroup?.items.find(item => item.active)?.id
+  useEffect(() => {
+    if (currentId) setOpenGroups(previous => ({ ...previous, [currentId]: true }))
+  }, [currentId, currentItemId])
+
+  const themeToggle = <ThemeToggle storageKey={themeStorageKey} />
   const brandNode = (
     <div className="sidebar__brand">
       <div className="sidebar__brand-content">{brand}</div>
-      <ThemeToggle storageKey={themeStorageKey} />
+      {footerItem ? null : themeToggle}
       {brandExtra ? <div className="sidebar__brand-extra">{brandExtra}</div> : null}
     </div>
   )
 
+  function links(items: AppShellNavItem[]) {
+    return <NavList items={items} onNavigate={onNavigate} linkComponent={linkComponent} />
+  }
+
   const navNode = (
-    <NavList items={nav} onNavigate={onNavigate} linkComponent={linkComponent} />
+    <nav className="side-nav" aria-label="Модули">
+      {groups && groups.length > 1 ? groups.map(group => {
+        const open = openGroups[group.id] ?? (group.defaultOpen || group.id === currentId)
+        return (
+          <section key={group.id} className="side-nav__group">
+            <button type="button" className="side-nav__heading" aria-expanded={open}
+              onClick={() => setOpenGroups(previous => ({ ...previous, [group.id]: !open }))}>
+              {group.label}<span aria-hidden="true" className="side-nav__chevron" />
+            </button>
+            {open && links(group.items)}
+          </section>
+        )
+      }) : links(groups ? groups.flatMap(group => group.items) : nav)}
+    </nav>
+  )
+
+  const footer = footerItem && (
+    <div className="sidebar__foot">{links([footerItem])}{themeToggle}</div>
   )
 
   return (
@@ -470,9 +507,9 @@ export function AppShell({
         >
           {brandNode}
           {navNode}
-          <div className="sidebar__foot">
+          {footer || <div className="sidebar__foot">
             <ModeSwitcher mode={sidebarMode} onChange={setMode} />
-          </div>
+          </div>}
         </aside>
       </div>
 
@@ -531,6 +568,7 @@ export function AppShell({
         >
           {brandNode}
           {navNode}
+          {footer}
         </div>
       ) : null}
     </div>

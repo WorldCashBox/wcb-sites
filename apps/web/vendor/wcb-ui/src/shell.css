@@ -778,3 +778,15 @@ html[data-theme="dark"] .brand-lockup__subtitle {
 .main > .page-lead {
   margin: 0 0 1rem;
 }
+
+/* Keep account actions available on narrow screens and with long profile names. */
+@media (max-width: 800px) {
+  .topbar { gap: .5rem; padding-inline: .65rem; flex-wrap: wrap; }
+  .menu-toggle { min-width: 2.75rem; }
+  .topbar-user { min-width: 0; max-width: 100%; flex: 0 1 auto; gap: .4rem; flex-wrap: wrap; justify-content: flex-end; }
+  .topbar-user > .btn, .topbar-user > .theme-toggle { flex: 0 0 auto; }
+  .topbar-user__name { min-width: 0; max-width: 8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@media (max-width: 480px) {
+  .topbar-user__name { display: none; }
+}
