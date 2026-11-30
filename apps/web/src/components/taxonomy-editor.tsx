@@ -132,14 +132,14 @@ function emptyCategory(order: number): Category {
 
 function ensureIds(categories: Category[]): Category[] {
   return categories.map((item, order) => {
-    const id = item.id.trim() || slugify(item.name)
+    const id = item.id.trim() || slugify(item.name).replace(/-/g, '_')
     return {
       ...item,
       id,
       order,
       subcategories: item.subcategories.map((sub, subOrder) => ({
         ...sub,
-        id: sub.id.trim() || slugify(sub.name),
+        id: sub.id.trim() || slugify(sub.name).replace(/-/g, '_'),
         order: subOrder,
       })),
     }
@@ -740,6 +740,10 @@ export function TaxonomyEditor() {
       } else if (error instanceof SyntaxError) {
         setTone('error')
         setMessage('Некорректный JSON.')
+      } else if (err.body?.error?.code === 'schema_validation_failed') {
+        const field = err.body.error.details?.fields?.[0]
+        setTone('error')
+        setMessage(field ? `Не удалось сохранить: проверьте поле ${field.path}. ${field.message}` : 'Не удалось сохранить: проверьте данные категорий.')
       } else if (err.body?.error?.code === 'catalog_taxonomy_mismatch') {
         const count = err.body.error.details?.count
         setTone('error')
