@@ -666,6 +666,30 @@ async def _request_sbis_import(
     return payload
 
 
+@router.get("/sites/{site_key}/products/taxonomy-summary")
+def product_taxonomy_summary(
+    site_key: str,
+    principal: Principal = Depends(require_read),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        rows = service.list_product_taxonomy(principal.org_id, site_key)
+        return [
+            {
+                "id": row[0], "entry_key": row[1], "website_visible": row[2],
+                "current_revision": {
+                    "id": row[3], "number": row[4],
+                    "payload": {"id": row[5], "name": row[6], "category": row[7], "subcategory": row[8]},
+                } if row[3] else None,
+            }
+            for row in rows
+        ]
+    except ServiceError as exc:
+        return _error_response(status_code=exc.status_code, code=exc.code,
+                               message=exc.message, request_id=request_id, details=exc.details)
+
+
 @router.get("/sites/{site_key}/products/sbis-import")
 async def get_sbis_import_status(
     site_key: str,

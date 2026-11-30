@@ -628,6 +628,32 @@ class SitesService:
         )
         return site, content_type, sorted(rows, key=lambda row: row[0].entry_key)
 
+    def list_product_taxonomy(self, org_id: str, site_key: str):
+        site = self._require_site(org_id, site_key)
+        content_type = self.content_types.get(
+            org_id, site.id, PRODUCT_CONTENT_TYPE, PRODUCT_SCHEMA_VERSION
+        )
+        if content_type is None:
+            raise ServiceError(404, "content_type_not_found", "product@1 is not configured for this site")
+        head_id = (
+            select(Revision.id)
+            .where(Revision.org_id == org_id, Revision.entry_id == Entry.id)
+            .order_by(Revision.number.desc())
+            .limit(1)
+            .correlate(Entry)
+            .scalar_subquery()
+        )
+        return self.db.execute(
+            select(Entry.id, Entry.entry_key, Entry.website_visible, Revision.id,
+                   Revision.number, Revision.payload["id"].astext,
+                   Revision.payload["name"].astext, Revision.payload["category"].astext,
+                   Revision.payload["subcategory"].astext)
+            .outerjoin(Revision, Revision.id == head_id)
+            .where(Entry.org_id == org_id, Entry.site_id == site.id,
+                   Entry.content_type_id == content_type.id, Entry.archived_at.is_(None))
+            .order_by(Entry.entry_key)
+        ).all()
+
     def get_product(self, org_id: str, site_key: str, product_id: str):
         if not PRODUCT_ID_RE.fullmatch(product_id):
             raise ServiceError(422, "product_id_invalid", "Product id is invalid")

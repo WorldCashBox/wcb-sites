@@ -474,7 +474,7 @@ export function TaxonomyEditor() {
   async function load(preferId?: string) {
     const [loaded, loadedProducts] = await Promise.all([
       apiFetch<Entry>(siteApiPath(siteKey, '/catalog/taxonomy')),
-      apiFetch<ProductEntry[]>(siteApiPath(siteKey, '/products')),
+      apiFetch<ProductEntry[]>(siteApiPath(siteKey, '/products/taxonomy-summary')),
     ])
     setEntry(loaded)
     setProducts(loadedProducts)

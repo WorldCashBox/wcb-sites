@@ -84,6 +84,19 @@ def test_stream_constants():
     assert RELEASE_STREAM_CATALOG == "catalog"
 
 
+def test_taxonomy_summary_contains_only_fields_needed_for_category_changes(client):
+    headers = auth_header(make_token(role="admin"))
+    created = _product(client, headers, "summary-sku", "equipment", "pos")
+    assert created.status_code == 200, created.text
+    response = client.get('/api/v1/sites/worldcashbox/products/taxonomy-summary', headers=headers)
+    assert response.status_code == 200, response.text
+    product = next(item for item in response.json() if item['entry_key'] == 'product:summary-sku')
+    assert product['current_revision']['id'] == created.json()['id']
+    assert product['current_revision']['payload'] == {
+        'id': 'summary-sku', 'name': 'summary-sku', 'category': 'equipment', 'subcategory': 'pos'
+    }
+
+
 def test_catalog_release_stream_isolation(client):
     """Catalog desired pin must not overwrite content deployment state."""
     headers = auth_header(make_token(role="admin"))
