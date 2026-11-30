@@ -49,3 +49,22 @@ to the configured organization and site and does not grant publish or rollback
 permissions. Price and stock updates match exact SBIS IDs, codes, or articles;
 ambiguous matches are skipped and reported. The public catalog snapshot is not
 an input to the CMS sync.
+
+## Category editor
+
+The Categories screen shows each category's icon, a preview of its subcategories,
+and the number of active products selected for the next catalog release. This
+count includes products assigned to the category, regardless of subcategory. It
+is a CMS selection, not a count of products confirmed live on the pinned site.
+
+Opening a category displays its editor in a separate panel. Managers can edit the
+name, required icon, and subcategory names; identifiers are generated for new
+items and preserved for existing items. Valid changes are saved automatically as
+a taxonomy draft. A temporary notification confirms a successful save. Ordering
+and deletion are available in the editor; deleting a category or subcategory
+with products requires choosing how to handle the affected products before the
+changes are saved. Errors and incomplete required fields stop autosave.
+
+The publication control refers to the whole catalog stream, including selected
+products and taxonomy. Publishing creates a release; delivery and the public
+site pin remain separate operator-owned steps.
