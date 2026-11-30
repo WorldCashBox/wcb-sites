@@ -34,6 +34,7 @@ type ProductPayload = {
   price?: number
   image?: string
   images?: string[]
+  sbisId?: string | number
 }
 
 type Revision = { id: string; number: number; payload: ProductPayload }
@@ -840,21 +841,23 @@ export function ProductsEditor() {
         const path = entry
           ? siteApiPath(siteKey, '/products/' + payload.id + '/revisions')
           : siteApiPath(siteKey, '/products')
-        await apiFetch<Revision>(path, {
+        const savedRevision = await apiFetch<Revision>(path, {
           method: 'POST',
           body: JSON.stringify({
             base_revision_id: entry?.current_revision?.id || null,
             payload,
           }),
         })
-        const latestEntries = await apiFetch<Entry[]>(
-          siteApiPath(siteKey, '/products'),
-        )
-        setEntries(latestEntries)
-        const savedEntry = latestEntries.find(
-          (item) => item.current_revision?.payload.id === payload.id,
-        )
-        if (savedEntry) setEntry(savedEntry)
+        const savedEntry = entry
+          ? { ...entry, current_revision: savedRevision }
+          : await apiFetch<Entry>(siteApiPath(siteKey, '/products/' + payload.id))
+        setEntry(savedEntry)
+        setEntries((current) => {
+          const exists = current.some((item) => item.id === savedEntry.id)
+          return exists
+            ? current.map((item) => (item.id === savedEntry.id ? savedEntry : item))
+            : [...current, savedEntry]
+        })
         setBaseline(structuredClone(payload))
         setForm((current) =>
           JSON.stringify(current) === JSON.stringify(snapshot)
@@ -1581,7 +1584,9 @@ export function ProductsEditor() {
                       onClick={(event) => event.stopPropagation()}
                       onKeyDown={(event) => event.stopPropagation()}
                     >
-                      {editingPriceId === item.id ? (
+                      {payload.sbisId ? (
+                        <span title="Цена изменяется в СБИС">{productPrice(payload.price)}</span>
+                      ) : editingPriceId === item.id ? (
                         <input
                           ref={priceInputRef}
                           className={styles.inlinePriceInput}
@@ -1808,6 +1813,7 @@ export function ProductsEditor() {
               <Field
                 label="Название"
                 value={form.name}
+                disabled={Boolean(entry && form.sbisId)}
                 onChange={(value) =>
                   changeForm((current) => ({ ...current, name: value }))
                 }
@@ -1854,6 +1860,7 @@ export function ProductsEditor() {
               <Field
                 label="Цена"
                 type="number"
+                disabled={Boolean(entry && form.sbisId)}
                 min={0}
                 step="any"
                 value={form.price === undefined ? '' : String(form.price)}
@@ -1865,6 +1872,9 @@ export function ProductsEditor() {
                   }))
                 }}
               />
+              {entry && form.sbisId ? (
+                <p className="field-hint">Название и цена изменяются в СБИС.</p>
+              ) : null}
               <Field
                 label="Описание"
                 value={form.description}

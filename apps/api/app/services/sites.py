@@ -71,6 +71,13 @@ RENDERER_CONTRACT_CATALOG = "worldcashbox-catalog@1"
 RENDERER_CONTRACT_BLOG = "worldcashbox-blog@1"
 PRODUCT_ID_RE = re.compile(r"^[A-Za-z0-9._:-]+$")
 ARTICLE_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+SBIS_OWNED_FIELDS = ("name", "price", "stock", "inStock", "priceUpdatedAt", "stockUpdatedAt", "sbisId", "sbisPriceListId", "sbisWarehouseId")
+
+
+def sbis_owned_changes(previous: dict[str, Any], proposed: dict[str, Any]) -> list[str]:
+    if not previous.get("sbisId"):
+        return []
+    return [field for field in SBIS_OWNED_FIELDS if previous.get(field) != proposed.get(field)]
 
 
 class ServiceError(Exception):
@@ -695,6 +702,7 @@ class SitesService:
             label="product",
             validate_media=True,
             allow_initial=True,
+            protect_sbis_fields=True,
         )
 
     def archive_product(
@@ -1766,7 +1774,7 @@ class SitesService:
         self, *, org_id: str, site, content_type, entry, actor_sub: str,
         base_revision_id: uuid.UUID | None, payload: dict[str, Any],
         request_id: str, label: str, validate_media: bool = False,
-        allow_initial: bool = False, commit: bool = True,
+        allow_initial: bool = False, commit: bool = True, protect_sbis_fields: bool = False,
     ):
         errors = validate_payload(content_type.json_schema, payload)
         if errors:
@@ -1804,6 +1812,15 @@ class SitesService:
                     },
                 )
             previous_payload = dict(head.payload)
+            if protect_sbis_fields:
+                changed_fields = sbis_owned_changes(previous_payload, payload)
+                if changed_fields:
+                    raise ServiceError(
+                        422,
+                        "sbis_owned_fields",
+                        "Название, цена и остатки этого товара изменяются в СБИС.",
+                        details={"fields": [{"field": field, "message": "Изменяется в СБИС"} for field in changed_fields]},
+                    )
             previous_checksum = head.payload_checksum
             previous_id = head.id
             next_number = head.number + 1
