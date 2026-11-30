@@ -1,0 +1,13 @@
+﻿.layout { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(18rem, 0.9fr); gap: 1.25rem; align-items: start; }
+.cards { display: grid; gap: 0.6rem; }
+.card { display: flex; align-items: stretch; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+.cardSelect { flex: 1; min-width: 0; padding: 1rem; border: 0; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.cardSelect:hover, .active { background: var(--surface-muted); }
+.cardSelect:focus-visible { outline: 2px solid var(--brand-500); outline-offset: -2px; }
+.cardSelect strong { display: block; overflow-wrap: anywhere; }
+.meta { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin-top: 0.45rem; color: var(--ink-secondary); font-size: 0.8125rem; }
+.cardActions { display: flex; align-items: center; gap: 0.25rem; padding: 0.5rem; }
+.editor { min-width: 0; padding: 1.25rem; background: var(--surface-muted); border-radius: var(--radius-sm); }
+.editorTitle { margin: 0 0 1rem; overflow-wrap: anywhere; font-size: 1.1rem; }
+@media (max-width: 800px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 480px) { .card { flex-wrap: wrap; } .cardSelect { flex-basis: 100%; } .cardActions { padding-top: 0; } }

@@ -7,6 +7,7 @@ import { siteApiPath } from '@/lib/site'
 import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
 import { slugify } from '@/lib/slug'
 import { useEditorChrome } from '@/components/EditorChrome'
+import styles from './TaxonomyEditor.module.css'
 
 type Subcategory = { id: string; name: string; order: number }
 type Category = {
@@ -30,6 +31,7 @@ type ProductPayload = {
   subcategory?: string
 }
 type ProductEntry = {
+  website_visible: boolean
   id: string
   entry_key: string
   current_revision: {
@@ -888,37 +890,45 @@ export function TaxonomyEditor() {
         </form>
       ) : (
         <form onSubmit={save}>
-          <div className="sites-split">
-            <div className="sites-picker">
+          <div className={styles.layout}>
+            <div className={styles.cards} aria-label="?????? ?????????">
               {sorted.length === 0 && (
                 <p className="empty-hint" style={{ padding: '0.75rem' }}>
                   Категорий пока нет
                 </p>
               )}
-              {sorted.map((item) => (
-                <div key={item.id || 'new'} className="sites-tree-row">
+              {sorted.map((item, index) => {
+                const selectedCount = products.filter((product) => {
+                  const payload = product.current_revision?.payload
+                  if (!item.id || !payload || !product.website_visible) return false
+                  const change = productChanges[payload.id]
+                  if (change?.action === 'archive') return false
+                  return (change?.action === 'reassign' ? change.category : payload.category) === item.id
+                }).length
+                return (
+                <div key={item.id || 'new'} className={styles.card}>
                   <button
                     type="button"
-                    className={`sites-picker__item${
-                      selectedId === item.id ||
-                      (selectedId === '__new__' && !item.id)
-                        ? ' is-active'
-                        : ''
+                    className={`${styles.cardSelect} ${
+                      selectedId === item.id || (selectedId === '__new__' && !item.id)
+                        ? styles.active : ''
                     }`}
+                    aria-pressed={selectedId === item.id || (selectedId === '__new__' && !item.id)}
                     onClick={() => setSelectedId(item.id || '__new__')}
                   >
                     <strong>{item.name || 'Без названия'}</strong>
-                    <div className="sites-picker__meta">
+                    <div className={styles.meta}>
                       {formatCount(
                         item.subcategories.length,
                         'подкатегория',
                         'подкатегории',
                         'подкатегорий',
                       )}
+                      <span>??? ?????: {formatProductCount(selectedCount)}</span>
                     </div>
                   </button>
                   {item.id ? (
-                    <div className="sites-tree-row__actions">
+                    <div className={styles.cardActions}>
                       <button
                         type="button"
                         className="btn"
@@ -946,10 +956,10 @@ export function TaxonomyEditor() {
                     </div>
                   ) : null}
                 </div>
-              ))}
+              )})}
             </div>
 
-            <div>
+            <div className={styles.editor}>
               {selected ? (
                 <>
                   <Field
