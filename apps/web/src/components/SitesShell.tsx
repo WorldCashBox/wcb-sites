@@ -208,7 +208,7 @@ export function SitesShell({
   const siteName = site?.name || siteKey
 
   const nav: AppShellNavItem[] = [
-    ...NAV.map(({ id, suffix, label, icon: Icon, match }) => ({
+    ...NAV.filter(({ id }) => id !== 'settings').map(({ id, suffix, label, icon: Icon, match }) => ({
       id,
       label,
       href: siteAppPath(siteKey, suffix),
@@ -263,6 +263,7 @@ export function SitesShell({
 
   return (
     <AppShell
+      className="sites-shell"
       brand={
         <BrandLockup
           href={siteAppPath(siteKey)}
@@ -273,6 +274,13 @@ export function SitesShell({
       }
       brandExtra={siteSwitcher}
       nav={nav}
+      footerItem={{
+        id: 'settings',
+        label: 'Настройки',
+        href: siteAppPath(siteKey, '/settings'),
+        active: within.startsWith('/settings'),
+        icon: <IconSettings size={18} />,
+      }}
       title={meta.title}
       mainWide={meta.wide}
       pageActions={pageActions}

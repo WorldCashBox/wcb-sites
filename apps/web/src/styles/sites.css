@@ -371,6 +371,22 @@ html[data-theme='dark'] .sites-product-visibility.is-visible {
   min-width: 0;
 }
 
+.sites-shell { --sidebar-w: 13.5rem; }
+
+.sites-shell .side-nav { flex: 1; min-height: 0; overflow-y: auto; }
+.sites-shell .sidebar__foot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding: .5rem 0 0;
+  border-top: 1px solid var(--border);
+}
+.sites-shell .sidebar__foot .side-nav__link {
+  gap: .45rem;
+  padding-inline: .4rem;
+  font-size: .875rem;
+}
+
 .sites-site-switch {
   display: flex;
   flex-direction: column;
