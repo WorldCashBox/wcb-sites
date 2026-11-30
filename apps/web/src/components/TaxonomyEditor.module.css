@@ -1,9 +1,21 @@
-﻿.toolbar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; margin-bottom: 1rem; }
+﻿.toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.5rem; margin-bottom: 1rem; }
+.toolbarActions { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.toolbar :global(.btn) { min-height: 2.35rem; padding: .45rem .75rem; font-size: .875rem; }
 .layout { margin-top: .75rem; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: .85rem; }
-.card { display: flex; flex-direction: column; }
-.cardSelect { flex: 1; padding: 1rem; min-height: 6.5rem; }
-.cardSelect strong { display: block; overflow-wrap: anywhere; }
-.meta { display: grid; gap: .3rem; margin-top: .5rem; color: var(--ink-secondary); font-size: .8125rem; }
-.cardActions { display: flex; gap: .25rem; padding: 0 .75rem .75rem; }
+.cardBody { min-height: 12rem; padding: 1rem; gap: .4rem; align-content: start; }
+.subcategories { color: var(--ink-secondary); font-size: .8125rem; line-height: 1.45; overflow-wrap: anywhere; }
+.count { color: var(--ink-secondary); font-size: .8125rem; margin-top: .35rem; }
+.openHint { margin-top: auto; padding-top: .7rem; color: var(--brand-800); font-size: .8125rem; font-weight: 600; }
 .fields { margin: 0; border: 0; min-width: 0; }
+@media (max-width: 60rem) { .toolbar { align-items: flex-start; } }
+.subcategoryList { display: grid; gap: .55rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.subcategoryList legend { margin-bottom: .5rem; color: var(--ink-secondary); font-size: .875rem; font-weight: 600; }
+.subcategoryInput { display: flex; gap: .35rem; align-items: center; }
+.subcategoryInput input { flex: 1; min-width: 0; width: 100%; min-height: 2.75rem; }
+.removeSub { flex: none; width: 2.5rem; height: 2.5rem; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-secondary); font-size: 1.2rem; cursor: pointer; }
+.removeSub:hover { color: var(--danger); background: var(--surface-muted); }
+.removeSub:focus-visible { outline: 2px solid var(--brand-500); }
+.subSupport { margin: .15rem 0 0; color: var(--ink-secondary); font-size: .75rem; }
+.subSupport summary { cursor: pointer; }
+.subcategoryList > :global(.btn) { justify-self: start; }

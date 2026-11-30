@@ -155,7 +155,7 @@ const TITLES: Array<{
   {
     match: (path) => path.startsWith('/catalog/categories'),
     title: 'Категории',
-    lead: 'Дерево категорий и подкатегорий',
+    lead: '',
     wide: true,
   },
   {
