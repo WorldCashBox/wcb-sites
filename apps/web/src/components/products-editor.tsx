@@ -58,7 +58,10 @@ type SbisImportStatus = {
 }
 type SbisImportResponse = { status?: SbisImportStatus; started?: boolean }
 
-const AUTOSAVE_DELAY = 750
+// Give managers enough time to pause while typing without creating a revision
+// for every character. Explicit actions (close, switch product, publish) still
+// flush the current draft immediately.
+const AUTOSAVE_DELAY = 2000
 const PAGE_SIZE = 50
 const PRODUCT_NUMBER_FORMATTER = new Intl.NumberFormat('ru-RU')
 const PRODUCT_VISIBILITY_OPTIONS = [
@@ -915,6 +918,34 @@ export function ProductsEditor() {
     }, AUTOSAVE_DELAY)
     return () => window.clearTimeout(timer)
   }, [dirty, busy, entry, form, saveDraft])
+
+  useEffect(() => {
+    if (!drawerOpen) return
+
+    function flushDraft() {
+      if (dirty && !busy) void saveDraft(form)
+    }
+
+    function onKeyDown(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        flushDraft()
+      }
+    }
+
+    function onVisibilityChange() {
+      if (document.visibilityState === 'hidden') flushDraft()
+    }
+
+    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    window.addEventListener('pagehide', flushDraft)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      window.removeEventListener('pagehide', flushDraft)
+    }
+  }, [busy, dirty, drawerOpen, form, saveDraft])
 
   useEffect(() => {
     register({
@@ -1790,6 +1821,18 @@ export function ProductsEditor() {
             <form
               className={styles.drawerBody}
               onSubmit={(event) => event.preventDefault()}
+              onBlur={(event) => {
+                const relatedTarget = event.relatedTarget
+                if (
+                  relatedTarget instanceof Node &&
+                  event.currentTarget.contains(relatedTarget)
+                ) {
+                  return
+                }
+                window.setTimeout(() => {
+                  if (dirty && !busy) void saveDraft(form)
+                }, 0)
+              }}
             >
               {message && !validationMessage ? (
                 <div className={styles.drawerNotice}>

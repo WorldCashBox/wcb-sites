@@ -79,6 +79,10 @@ type RemovalPlan = {
   subcategoryId: string
 }
 
+// Let managers pause while entering category names without saving a revision
+// for every character. Explicit save actions still flush the current draft.
+const AUTOSAVE_DELAY = 2000
+
 function formatCount(count: number, one: string, few: string, many: string) {
   const lastTwo = count % 100
   const last = count % 10
@@ -454,6 +458,7 @@ export function TaxonomyEditor() {
   const drawerRef = useRef<HTMLElement>(null)
   const openerRef = useRef<HTMLElement | null>(null)
   const lastAutoSave = useRef('')
+  const savingRef = useRef(false)
   const [latestRelease, setLatestRelease] = useState<ReleaseRow | null>(null)
   const [releaseLoading, setReleaseLoading] = useState(true)
   const [releaseError, setReleaseError] = useState('')
@@ -679,8 +684,9 @@ export function TaxonomyEditor() {
   }
 
   async function saveDraft() {
-    if (busy) return false
+    if (savingRef.current || busy) return false
     const changes = Object.values(productChanges)
+    savingRef.current = true
     setBusy(true)
     setMessage('')
     setToast('')
@@ -772,6 +778,7 @@ export function TaxonomyEditor() {
       }
       return false
     } finally {
+      savingRef.current = false
       setBusy(false)
     }
   }
@@ -795,12 +802,40 @@ export function TaxonomyEditor() {
     if (!entry || !dirty || busy || pendingRemoval || key === lastAutoSave.current ||
         categories.some((category) => !category.name.trim() || !category.icon.trim() || category.subcategories.some((sub) => !sub.name.trim()))) return
     const timer = window.setTimeout(() => {
-      lastAutoSave.current = key
-      void saveDraft()
-    }, 750)
+      void saveDraft().then((saved) => {
+        if (saved) lastAutoSave.current = key
+      })
+    }, AUTOSAVE_DELAY)
     return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [categories, productChanges, dirty, busy, pendingRemoval, entry])
+
+  useEffect(() => {
+    function flushDraft() {
+      if (dirty && !busy && !pendingRemoval) void saveDraft()
+    }
+
+    function onKeyDown(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        flushDraft()
+      }
+    }
+
+    function onVisibilityChange() {
+      if (document.visibilityState === 'hidden') flushDraft()
+    }
+
+    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    window.addEventListener('pagehide', flushDraft)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      window.removeEventListener('pagehide', flushDraft)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy, dirty, pendingRemoval, categories, productChanges, entry])
 
   useEffect(() => {
     if (!toast) return
@@ -954,7 +989,21 @@ export function TaxonomyEditor() {
           {needsPublish && !releaseLoading && !releaseError && !releaseActive ? <button type="button" className="btn btn-primary" disabled={busy || publishing} onClick={() => void publishCatalog()}>{publishing ? 'Публикация…' : 'Опубликовать изменения'}</button> : null}
         </div>
       </div>
-        <form onSubmit={save}>
+        <form
+          onSubmit={save}
+          onBlur={(event) => {
+            const relatedTarget = event.relatedTarget
+            if (
+              relatedTarget instanceof Node &&
+              event.currentTarget.contains(relatedTarget)
+            ) {
+              return
+            }
+            window.setTimeout(() => {
+              if (dirty && !busy && !pendingRemoval) void saveDraft()
+            }, 0)
+          }}
+        >
           <div className={styles.layout}>
             <div className={styles.cards} aria-label="Список категорий">
               {sorted.length === 0 && (
