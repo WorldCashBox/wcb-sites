@@ -815,7 +815,10 @@ export function ProductsEditor() {
   }, [selectedParam, entries])
 
   const saveDraft = useCallback(
-    async (snapshot: ProductPayload = form) => {
+    async (
+      snapshot: ProductPayload = form,
+      options: { updateUrl?: boolean } = {},
+    ) => {
       if (savingRef.current || busy) return false
       const validationMessage = productValidationMessage(snapshot)
       if (validationMessage) {
@@ -867,7 +870,7 @@ export function ProductsEditor() {
             ? structuredClone(payload)
             : current,
         )
-        selectInUrl(payload.id)
+        if (options.updateUrl !== false) selectInUrl(payload.id)
         setTone('success')
         setSavedFlash(true)
         return true
@@ -1054,7 +1057,7 @@ export function ProductsEditor() {
       }
       return
     }
-    if (!(await saveDraft(form))) {
+    if (!(await saveDraft(form, { updateUrl: false }))) {
       if (
         !entry &&
         window.confirm('Не удалось сохранить новую карточку. Закрыть без сохранения?')
