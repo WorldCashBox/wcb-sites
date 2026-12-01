@@ -285,6 +285,7 @@ export function ProductsEditor() {
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const lastTriggerRef = useRef<HTMLElement | null>(null)
   const closeDrawerRef = useRef<() => void>(() => {})
+  const dismissedProductRef = useRef<string | null>(null)
   const mediaRequestRef = useRef(0)
   const productListRef = useRef<HTMLDivElement>(null)
   const shouldScrollToPageRef = useRef(false)
@@ -799,6 +800,11 @@ export function ProductsEditor() {
   }, [latestRelease, refreshLatestRelease])
 
   useEffect(() => {
+    if (!selectedParam) {
+      dismissedProductRef.current = null
+      return
+    }
+    if (selectedParam === dismissedProductRef.current) return
     if (!selectedParam || entries.length === 0) return
     const selected = entries.find(
       (item) => item.current_revision?.payload.id === selectedParam,
@@ -870,7 +876,7 @@ export function ProductsEditor() {
             ? structuredClone(payload)
             : current,
         )
-        if (options.updateUrl !== false) selectInUrl(payload.id)
+        if (!entry && options.updateUrl !== false) selectInUrl(payload.id)
         setTone('success')
         setSavedFlash(true)
         return true
@@ -1006,6 +1012,7 @@ export function ProductsEditor() {
     if (dirty && !(await saveDraft(form))) return
     if (entry?.id === item.id) return
     if (!item.current_revision) return
+    dismissedProductRef.current = null
     if (trigger) lastTriggerRef.current = trigger
     const payload = normalizeProduct(item.current_revision.payload)
     setEntry(item)
@@ -1033,6 +1040,7 @@ export function ProductsEditor() {
   }
 
   function resetDrawer() {
+    dismissedProductRef.current = selectedParam || entry?.current_revision?.payload.id || null
     setDrawerOpen(false)
     setEntry(null)
     const empty = emptyProduct()
@@ -1824,18 +1832,6 @@ export function ProductsEditor() {
             <form
               className={styles.drawerBody}
               onSubmit={(event) => event.preventDefault()}
-              onBlur={(event) => {
-                const relatedTarget = event.relatedTarget
-                if (
-                  relatedTarget instanceof Node &&
-                  event.currentTarget.contains(relatedTarget)
-                ) {
-                  return
-                }
-                window.setTimeout(() => {
-                  if (dirty && !busy) void saveDraft(form)
-                }, 0)
-              }}
             >
               {message && !validationMessage ? (
                 <div className={styles.drawerNotice}>
