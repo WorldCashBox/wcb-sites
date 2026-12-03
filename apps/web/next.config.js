@@ -13,6 +13,12 @@ if (isProd && allowDevToken) {
 
 const nextConfig = {
   output: 'standalone',
+  async redirects() {
+    return [
+      { source: '/:siteKey/catalog/products', destination: '/:siteKey/products', permanent: false },
+      { source: '/:siteKey/catalog/categories', destination: '/:siteKey/products/categories', permanent: false },
+    ]
+  },
   // Cookie/auth proxy is implemented by app/backend/[...path]/route.ts
   // so httpOnly wcb_access is forwarded explicitly to the API.
 }

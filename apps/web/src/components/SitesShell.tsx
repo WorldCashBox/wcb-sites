@@ -76,17 +76,17 @@ const NAV: NavDef[] = [
   },
   {
     id: 'products',
-    suffix: '/catalog/products',
+    suffix: '/products',
     label: 'Товары',
     icon: IconCatalog,
-    match: (path) => path.startsWith('/catalog/products'),
+    match: (path) => path === '/products',
   },
   {
     id: 'categories',
-    suffix: '/catalog/categories',
+    suffix: '/products/categories',
     label: 'Категории',
     icon: IconCategories,
-    match: (path) => path.startsWith('/catalog/categories'),
+    match: (path) => path === '/products/categories',
   },
   {
     id: 'articles',
@@ -125,6 +125,17 @@ const NAV: NavDef[] = [
   },
 ]
 
+const CATALOG_NAV: NavDef[] = [
+  ...NAV.filter(({ id }) => id === 'products' || id === 'categories'),
+  {
+    id: 'catalog-releases',
+    suffix: '/products/releases',
+    label: 'Релизы',
+    icon: IconPublish,
+    match: (path) => path === '/products/releases',
+  },
+]
+
 const TITLES: Array<{
   match: (within: string) => boolean
   title: string
@@ -148,14 +159,19 @@ const TITLES: Array<{
     wide: true,
   },
   {
-    match: (path) => path.startsWith('/catalog/products'),
+    match: (path) => path === '/products',
     title: 'Товары',
     wide: true,
   },
   {
-    match: (path) => path.startsWith('/catalog/categories'),
+    match: (path) => path === '/products/categories',
     title: 'Категории',
     lead: '',
+    wide: true,
+  },
+  {
+    match: (path) => path === '/products/releases',
+    title: 'Релизы',
     wide: true,
   },
   {
@@ -206,9 +222,13 @@ export function SitesShell({
   const within = pathWithinSite(pathname, siteKey)
   const meta = TITLES.find((item) => item.match(within)) ?? TITLES[0]
   const siteName = site?.name || siteKey
+  const isCatalog = within === '/products' || within.startsWith('/products/')
+  const sections = isCatalog
+    ? CATALOG_NAV
+    : NAV.filter(({ id }) => id !== 'settings' && id !== 'categories')
 
   const nav: AppShellNavItem[] = [
-    ...NAV.filter(({ id }) => id !== 'settings').map(({ id, suffix, label, icon: Icon, match }) => ({
+    ...sections.map(({ id, suffix, label, icon: Icon, match }) => ({
       id,
       label,
       href: siteAppPath(siteKey, suffix),
@@ -218,7 +238,7 @@ export function SitesShell({
     {
       id: 'office',
       label: 'Офис',
-      href: OFFICE_URL,
+      href: isCatalog ? `${OFFICE_URL}/products` : OFFICE_URL,
       external: true,
       icon: <IconOffice size={18} />,
     },
@@ -266,7 +286,7 @@ export function SitesShell({
       className="sites-shell"
       brand={
         <BrandLockup
-          href={siteAppPath(siteKey)}
+          href={siteAppPath(siteKey, isCatalog ? '/products' : '')}
           subtitle={siteName}
           ariaLabel={`Sites, ${siteName}`}
           linkComponent={SoftLink}
@@ -274,7 +294,12 @@ export function SitesShell({
       }
       brandExtra={siteSwitcher}
       nav={nav}
-      footerItem={{
+      footerItem={isCatalog ? {
+        id: 'sites',
+        label: 'Sites',
+        href: siteAppPath(siteKey),
+        icon: <IconSettings size={18} />,
+      } : {
         id: 'settings',
         label: 'Настройки',
         href: siteAppPath(siteKey, '/settings'),
@@ -286,7 +311,7 @@ export function SitesShell({
       pageActions={pageActions}
       themeStorageKey="wcb_sites_theme"
       sidebarStorageKey="wcb_sites_sidebar_mode"
-      sidebarLabel="Навигация Sites"
+      sidebarLabel={isCatalog ? "Навигация каталога" : "Навигация Sites"}
       topbarEnd={<TopbarAccount />}
       linkComponent={SoftLink}
     >

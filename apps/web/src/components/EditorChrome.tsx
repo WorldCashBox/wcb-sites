@@ -170,7 +170,7 @@ export function EditorChromeBar() {
         >
           {publishing ? 'Публикация…' : 'Опубликовать'}
         </button>
-        <Link className="sites-chrome-bar__link" href={siteAppPath(siteKey, '/publish')}>
+        <Link className="sites-chrome-bar__link" href={siteAppPath(siteKey, state.stream === 'catalog' ? '/products/releases' : '/publish')}>
           Подробнее
         </Link>
       </div>
@@ -185,7 +185,7 @@ function formatPublishError(error: unknown, siteKey: string) {
     const details = apiError.details
     const products = details?.products || []
     const count = details?.count
-    const productsPath = siteAppPath(siteKey, '/catalog/products')
+    const productsPath = siteAppPath(siteKey, '/products')
     return (
       <>
         Не удалось опубликовать каталог. Часть товаров привязана к категориям

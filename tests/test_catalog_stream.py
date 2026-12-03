@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
+import jwt
+
 from app.models import RELEASE_STREAM_CATALOG, RELEASE_STREAM_CONTENT
 from app.security import load_catalog_taxonomy_schema, load_product_schema, validate_payload
-from tests.conftest import auth_header, make_token
+from tests.conftest import JWT_ISSUER, JWT_SECRET, auth_header, make_token
 
 
 def _taxonomy(client, headers, payload, *, base_revision_id=None, product_changes=None):
@@ -385,3 +389,30 @@ def test_sbis_sync_payload_shape_unit():
 
     req = SbisSyncRequest(items=[{"id": "sku-1", "price": 10}])
     assert req.items[0]["id"] == "sku-1"
+
+
+def test_office_directory_is_scoped_and_includes_hidden_products(client):
+    assert _product(client, auth_header(make_token()), "office-directory-sku", "equipment").status_code == 200
+    url = "/api/v1/sites/worldcashbox/catalog/office-directory"
+    now = datetime.now(timezone.utc)
+    claims = {
+        "iss": JWT_ISSUER, "aud": "wcb-sites-catalog-directory", "sub": "office-product-directory",
+        "org_id": "wcb", "site_key": "worldcashbox", "type": "catalog-directory",
+        "iat": now, "exp": now + timedelta(minutes=1),
+    }
+
+    def machine(**overrides):
+        token = jwt.encode({**claims, **overrides}, JWT_SECRET, algorithm="HS256")
+        return {"Authorization": f"Bearer {token}"}
+
+    assert client.get(url).status_code == 401
+    assert client.get(url, headers=auth_header(make_token())).status_code == 401
+    assert client.get(url, headers=machine(org_id="other")).status_code == 403
+    assert client.get(url, headers=machine(site_key="elsewhere")).status_code == 403
+    assert client.get(url, headers=machine(exp=now - timedelta(seconds=1))).status_code == 401
+    response = client.get(url, headers=machine())
+    assert response.status_code == 200, response.text
+    rows = response.json()
+    row = next(item for item in rows if item["entry_key"] == "product:office-directory-sku")
+    assert row["current_revision"]["payload"] == {"name": "office-directory-sku"}
+    assert client.get("/api/v1/sites", headers=machine()).status_code == 401

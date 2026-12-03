@@ -69,6 +69,7 @@ from app.schemas import (
     MediaVersionOut,
 )
 from app.deps import settings_dep
+from app.routers.catalog_directory import router as catalog_directory_router
 from app.integrations.office_registry import OfficeRegistryClient, OfficeRegistryError
 from app.integrations.preview_delivery import PreviewDeliveryClient, PreviewDeliveryError
 from app.integrations.preview_url import signed_preview_url
@@ -78,6 +79,7 @@ from app.services.sites import ServiceError, SitesService
 from app.services.media import MediaService
 
 router = APIRouter(prefix="/api/v1")
+router.include_router(catalog_directory_router)
 
 
 def _clear_office_cookies(response: JSONResponse, settings: Settings) -> None:

@@ -49,7 +49,7 @@ function formatError(error: unknown): string {
   return err.body?.error?.message || err.message || 'Ошибка запроса'
 }
 
-export function PublishPanel() {
+export function PublishPanel({ catalogOnly = false }: { catalogOnly?: boolean }) {
   const { siteKey } = useActiveSite()
   const [loadState, setLoadState] = useState<LoadState>('loading')
   const [message, setMessage] = useState('')
@@ -81,6 +81,16 @@ export function PublishPanel() {
       setMessage('')
     }
     try {
+      if (catalogOnly) {
+        const [releases, deployment] = await Promise.all([
+          apiFetch<ReleaseRow[]>(siteApiPath(siteKey, '/catalog/releases')),
+          apiFetch<DeploymentState>(siteApiPath(siteKey, '/catalog/deployment')),
+        ])
+        setCatalogReleases(releases)
+        setCatalogDeploy(deployment)
+        setLoadState('ready')
+        return
+      }
       const [
         home,
         homeV2Entry,
@@ -127,7 +137,7 @@ export function PublishPanel() {
       setLoadState('error')
       setMessage(formatError(error))
     }
-  }, [siteKey])
+  }, [catalogOnly, siteKey])
 
   useEffect(() => {
     void refresh()
@@ -342,7 +352,7 @@ export function PublishPanel() {
 
       {loadState === 'ready' && (
         <>
-          <Panel
+          {!catalogOnly ? <Panel
             title="Изменения сайта"
             lead="Главная и акции. Сначала сохраните черновики в разделах, затем опубликуйте здесь."
             headingId="publish-content"
@@ -423,7 +433,7 @@ export function PublishPanel() {
                 </p>
               )}
             </details>
-          </Panel>
+          </Panel> : null}
 
           <Panel
             title="Каталог"
@@ -448,7 +458,7 @@ export function PublishPanel() {
               </button>
               <Link
                 className="btn"
-                href={siteAppPath(siteKey, '/catalog/products')}
+                href={siteAppPath(siteKey, '/products')}
               >
                 К товарам
               </Link>
@@ -461,7 +471,7 @@ export function PublishPanel() {
             />
           </Panel>
 
-          <Panel
+          {!catalogOnly ? <Panel
             title="Блог"
             lead="Статьи. Релиз доставляет snapshot; публичный сайт читает pin (CMS_BLOG_PUBLIC_RELEASE_ID) — новый release не становится публичным сам. Content Hub machine sync может создать release автоматически."
             headingId="publish-blog"
@@ -487,7 +497,7 @@ export function PublishPanel() {
               onRetry={(r) => void retry('blog', r)}
               onRollback={(r) => void rollback('blog', r)}
             />
-          </Panel>
+          </Panel> : null}
         </>
       )}
     </div>

@@ -1,7 +1,7 @@
 'use client'
 
 import { Suspense } from 'react'
-import { ProductsEditor } from '@/components/products-editor'
+import { ProductsEditor } from '@/components/catalog/products-editor'
 import { StatusBanner } from '@/components/ui'
 
 export default function ProductsPage() {

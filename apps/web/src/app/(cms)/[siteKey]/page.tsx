@@ -86,13 +86,13 @@ export default function OverviewPage() {
               <ActionRow>
                 <Link
                   className="btn btn-primary"
-                  href={siteAppPath(siteKey, '/catalog/products')}
+                  href={siteAppPath(siteKey, '/products')}
                 >
                   Открыть товары
                 </Link>
                 <Link
                   className="btn"
-                  href={siteAppPath(siteKey, '/catalog/categories')}
+                  href={siteAppPath(siteKey, '/products/categories')}
                 >
                   Категории
                 </Link>

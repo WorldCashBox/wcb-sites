@@ -379,7 +379,7 @@ export function ProductsEditor() {
       if (productId) params.set('id', productId)
       else params.delete('id')
       const queryString = params.toString()
-      const base = siteAppPath(siteKey, '/catalog/products')
+      const base = siteAppPath(siteKey, '/products')
       router.replace(queryString ? base + '?' + queryString : base, { scroll: false })
     },
     [router, searchParams, siteKey],
