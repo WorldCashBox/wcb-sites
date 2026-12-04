@@ -992,3 +992,5 @@ html[data-theme='dark'] .addFeature {
     transition: none;
   }
 }
+
+.table .visibilityRow { cursor: default; }

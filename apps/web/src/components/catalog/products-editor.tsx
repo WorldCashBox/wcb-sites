@@ -236,7 +236,7 @@ function ProductImage({
   )
 }
 
-export function ProductsEditor() {
+export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: boolean }) {
   const { siteKey } = useActiveSite()
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -252,7 +252,7 @@ export function ProductsEditor() {
   const [entry, setEntry] = useState<Entry | null>(null)
   const [form, setForm] = useState<ProductPayload>(emptyProduct())
   const [baseline, setBaseline] = useState<ProductPayload>(emptyProduct())
-  const [filter, setFilter] = useState('')
+  const [filter, setFilter] = useState(visibilityOnly ? selectedParam ?? '' : '')
   const [categoryFilter, setCategoryFilter] = useState('')
   const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'visible' | 'hidden'>('all')
   const [sortOrder, setSortOrder] = useState<SortOrder>('name')
@@ -398,6 +398,7 @@ export function ProductsEditor() {
       setCategories(taxonomy.current_revision?.payload.categories || [])
       setTaxonomyRevisionId(taxonomy.current_revision?.id || null)
       if (initial) setCatalogLoadState('ready')
+      if (visibilityOnly) return
       const want = selectId || selectedParam || undefined
       if (!want) return
       const selected = loaded.find((item) => item.current_revision?.payload.id === want)
@@ -750,21 +751,21 @@ export function ProductsEditor() {
     sbisImportStatusRef.current = null
     setSbisImportStatus(null)
     setSbisImportError('')
-    if (siteKey !== 'worldcashbox') return
+    if (visibilityOnly || siteKey !== 'worldcashbox') return
     void refreshSbisImportStatus().catch((error: Error & { body?: ApiError }) => {
       setSbisImportError(error.body?.error?.message || error.message)
     })
-  }, [siteKey, refreshSbisImportStatus])
+  }, [siteKey, visibilityOnly, refreshSbisImportStatus])
 
   useEffect(() => {
-    if (siteKey !== 'worldcashbox' || sbisImportStatus?.status !== 'running') return
+    if (visibilityOnly || siteKey !== 'worldcashbox' || sbisImportStatus?.status !== 'running') return
     const timer = window.setInterval(() => {
       void refreshSbisImportStatus().catch((error: Error & { body?: ApiError }) => {
         setSbisImportError(error.body?.error?.message || error.message)
       })
     }, 3000)
     return () => window.clearInterval(timer)
-  }, [siteKey, sbisImportStatus?.status, refreshSbisImportStatus])
+  }, [siteKey, visibilityOnly, sbisImportStatus?.status, refreshSbisImportStatus])
 
   useEffect(() => {
     setLatestRelease(null)
@@ -800,6 +801,7 @@ export function ProductsEditor() {
   }, [latestRelease, refreshLatestRelease])
 
   useEffect(() => {
+    if (visibilityOnly) return
     if (!selectedParam) {
       dismissedProductRef.current = null
       return
@@ -818,7 +820,7 @@ export function ProductsEditor() {
     setMessage('')
     setSavedFlash(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedParam, entries])
+  }, [selectedParam, entries, visibilityOnly])
 
   const saveDraft = useCallback(
     async (
@@ -1304,7 +1306,7 @@ export function ProductsEditor() {
           aria-label="Сортировка товаров"
           className={styles.sortSelect}
         />
-        <div className={styles.viewToggle} role="group" aria-label="Вид каталога">
+        {!visibilityOnly ? <div className={styles.viewToggle} role="group" aria-label="Вид каталога">
           <button
             type="button"
             className={viewMode === 'table' ? styles.viewActive : ''}
@@ -1321,15 +1323,15 @@ export function ProductsEditor() {
           >
             Карточки
           </button>
-        </div>
-        <button
+        </div> : null}
+        {!visibilityOnly ? <button
           type="button"
           className="btn btn-primary"
           onClick={(event) => createDraft(event.currentTarget)}
           disabled={busy || catalogLoadState !== 'ready'}
         >
           Новый товар
-        </button>
+        </button> : null}
       </div>
 
       {message && !drawerOpen ? <StatusBanner tone={tone}>{message}</StatusBanner> : null}
@@ -1380,7 +1382,7 @@ export function ProductsEditor() {
               : formatProductCount(filtered.length)}
         </span>
         <div className={styles.publishControls}>
-          {siteKey === 'worldcashbox' ? (
+          {!visibilityOnly && siteKey === 'worldcashbox' ? (
             <div className={styles.sbisImport}>
               <button
                 type="button"
@@ -1517,7 +1519,7 @@ export function ProductsEditor() {
             </button>
           ) : null}
         </div>
-      ) : viewMode === 'table' ? (
+      ) : visibilityOnly || viewMode === 'table' ? (
         <div
           ref={productListRef}
           className={styles.tableScroll}
@@ -1541,7 +1543,7 @@ export function ProductsEditor() {
                 <th scope="col">Категория</th>
                 <th scope="col">Цена</th>
                 <th scope="col">Видимость</th>
-                <th scope="col" className={styles.arrowColumn} aria-label="Открыть карточку" />
+                {!visibilityOnly ? <th scope="col" className={styles.arrowColumn} aria-label="Открыть карточку" /> : null}
               </tr>
             </thead>
             <tbody>
@@ -1551,17 +1553,17 @@ export function ProductsEditor() {
                 return (
                   <tr
                     key={item.id}
-                    tabIndex={0}
-                    aria-label={'Открыть товар ' + (payload.name || payload.id)}
-                    onClick={(event) => void select(item, event.currentTarget)}
+                    tabIndex={visibilityOnly ? undefined : 0}
+                    aria-label={visibilityOnly ? undefined : 'Открыть товар ' + (payload.name || payload.id)}
+                    onClick={visibilityOnly ? undefined : (event) => void select(item, event.currentTarget)}
                     onKeyDown={(event) => {
-                      if (event.target !== event.currentTarget) return
+                      if (visibilityOnly || event.target !== event.currentTarget) return
                       if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault()
                         void select(item, event.currentTarget)
                       }
                     }}
-                    className={entry?.id === item.id ? styles.activeRow : ''}
+                    className={visibilityOnly ? styles.visibilityRow : entry?.id === item.id ? styles.activeRow : ''}
                   >
                     <td
                       className={styles.checkboxColumn}
@@ -1593,7 +1595,7 @@ export function ProductsEditor() {
                       onClick={(event) => event.stopPropagation()}
                       onKeyDown={(event) => event.stopPropagation()}
                     >
-                      <Select
+                      {visibilityOnly ? categoryLabel(payload) : <Select
                         value={payload.category}
                         onChange={(value) =>
                           void updateInlineProduct(item, {
@@ -1616,7 +1618,7 @@ export function ProductsEditor() {
                         aria-label={'Категория товара ' + (payload.name || payload.id)}
                         className={styles.inlineSelect}
                         disabled={busy || inlineSavingId !== null || catalogLoadState !== 'ready'}
-                      />
+                      />}
                       {subcategoryLabel(payload) ? (
                         <small className={styles.subcategory}>{subcategoryLabel(payload)}</small>
                       ) : null}
@@ -1626,7 +1628,7 @@ export function ProductsEditor() {
                       onClick={(event) => event.stopPropagation()}
                       onKeyDown={(event) => event.stopPropagation()}
                     >
-                      {payload.sbisId ? (
+                      {visibilityOnly ? productPrice(payload.price) : payload.sbisId ? (
                         <span title="Цена изменяется в СБИС">{productPrice(payload.price)}</span>
                       ) : editingPriceId === item.id ? (
                         <input
@@ -1686,9 +1688,9 @@ export function ProductsEditor() {
                         disabled={busy || inlineSavingId !== null}
                       />
                     </td>
-                    <td className={styles.arrowColumn}>
+                    {!visibilityOnly ? <td className={styles.arrowColumn}>
                       <ArrowIcon direction="right" />
-                    </td>
+                    </td> : null}
                   </tr>
                 )
               })}
@@ -1775,7 +1777,7 @@ export function ProductsEditor() {
         </nav>
       ) : null}
 
-      {drawerOpen ? (
+      {!visibilityOnly && drawerOpen ? (
         <div className={styles.drawerLayer}>
           <button
             type="button"

@@ -24,6 +24,7 @@ type OverviewState = {
 
 export default function OverviewPage() {
   const { siteKey, site } = useActiveSite()
+  const usesOfficeCatalog = siteKey === 'worldcashbox' && site.org_id === 'wcb'
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [message, setMessage] = useState('')
   const [data, setData] = useState<OverviewState | null>(null)
@@ -88,14 +89,14 @@ export default function OverviewPage() {
                   className="btn btn-primary"
                   href={siteAppPath(siteKey, '/products')}
                 >
-                  Открыть товары
+                  {usesOfficeCatalog ? 'Видимость товаров' : 'Открыть товары'}
                 </Link>
-                <Link
+                {!usesOfficeCatalog ? <Link
                   className="btn"
                   href={siteAppPath(siteKey, '/products/categories')}
                 >
                   Категории
-                </Link>
+                </Link> : null}
               </ActionRow>
             </Panel>
 

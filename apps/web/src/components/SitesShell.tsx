@@ -125,17 +125,6 @@ const NAV: NavDef[] = [
   },
 ]
 
-const CATALOG_NAV: NavDef[] = [
-  ...NAV.filter(({ id }) => id === 'products' || id === 'categories'),
-  {
-    id: 'catalog-releases',
-    suffix: '/products/releases',
-    label: 'Релизы',
-    icon: IconPublish,
-    match: (path) => path === '/products/releases',
-  },
-]
-
 const TITLES: Array<{
   match: (within: string) => boolean
   title: string
@@ -222,15 +211,15 @@ export function SitesShell({
   const within = pathWithinSite(pathname, siteKey)
   const meta = TITLES.find((item) => item.match(within)) ?? TITLES[0]
   const siteName = site?.name || siteKey
-  const isCatalog = within === '/products' || within.startsWith('/products/')
-  const sections = isCatalog
-    ? CATALOG_NAV
-    : NAV.filter(({ id }) => id !== 'settings' && id !== 'categories')
+  const usesOfficeCatalog = siteKey === 'worldcashbox' && site?.org_id === 'wcb'
+  const sections = NAV.filter(({ id }) =>
+    id !== 'settings' && (id !== 'categories' || !usesOfficeCatalog),
+  )
 
   const nav: AppShellNavItem[] = [
     ...sections.map(({ id, suffix, label, icon: Icon, match }) => ({
       id,
-      label,
+      label: usesOfficeCatalog && id === 'products' ? 'Товары на сайте' : label,
       href: siteAppPath(siteKey, suffix),
       active: match(within),
       icon: <Icon size={18} />,
@@ -238,7 +227,7 @@ export function SitesShell({
     {
       id: 'office',
       label: 'Офис',
-      href: isCatalog ? `${OFFICE_URL}/products` : OFFICE_URL,
+      href: OFFICE_URL,
       external: true,
       icon: <IconOffice size={18} />,
     },
@@ -286,7 +275,7 @@ export function SitesShell({
       className="sites-shell"
       brand={
         <BrandLockup
-          href={siteAppPath(siteKey, isCatalog ? '/products' : '')}
+          href={siteAppPath(siteKey)}
           subtitle={siteName}
           ariaLabel={`Sites, ${siteName}`}
           linkComponent={SoftLink}
@@ -294,24 +283,19 @@ export function SitesShell({
       }
       brandExtra={siteSwitcher}
       nav={nav}
-      footerItem={isCatalog ? {
-        id: 'sites',
-        label: 'Sites',
-        href: siteAppPath(siteKey),
-        icon: <IconSettings size={18} />,
-      } : {
+      footerItem={{
         id: 'settings',
         label: 'Настройки',
         href: siteAppPath(siteKey, '/settings'),
         active: within.startsWith('/settings'),
         icon: <IconSettings size={18} />,
       }}
-      title={meta.title}
+      title={usesOfficeCatalog && within === '/products' ? 'Товары на сайте' : meta.title}
       mainWide={meta.wide}
       pageActions={pageActions}
       themeStorageKey="wcb_sites_theme"
       sidebarStorageKey="wcb_sites_sidebar_mode"
-      sidebarLabel={isCatalog ? "Навигация каталога" : "Навигация Sites"}
+      sidebarLabel="Навигация Sites"
       topbarEnd={<TopbarAccount />}
       linkComponent={SoftLink}
     >
