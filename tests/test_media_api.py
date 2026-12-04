@@ -13,7 +13,7 @@ from app.config import Settings
 from app.deps import media_storage, settings_dep
 from app.integrations.media_storage import MediaStorageError, UploadTarget
 from app.models import MediaAsset, MediaUploadSession, MediaVersion
-from tests.conftest import auth_header, make_token
+from tests.conftest import JWT_ISSUER, JWT_SECRET, auth_header, make_token
 
 
 class FakeMediaStorage:
@@ -31,6 +31,9 @@ class FakeMediaStorage:
         if key not in self.private:
             raise MediaStorageError("missing")
         return self.private[key][:max_bytes + 1]
+
+    def put_private(self, *, key, body, media_type):
+        self.private[key] = body
 
     def put_public(self, *, key, body, media_type):
         self.public[key] = body
@@ -53,6 +56,8 @@ def _png_bytes(width=100, height=50) -> bytes:
 def media_client(client):
     fake = FakeMediaStorage()
     settings = Settings(
+        office_jwt_secret=JWT_SECRET,
+        office_jwt_issuer=JWT_ISSUER,
         media_public_base_url="https://media.test",
         media_max_upload_bytes=1024 * 1024,
     )
@@ -222,3 +227,31 @@ def test_media_migration_has_composite_tenant_constraints(db_session):
     assert "uq_media_versions_asset_sha" in version_uniques
     assert "uq_media_variants_version_name" in variant_uniques
     assert "uq_media_upload_sessions_asset_sha" in session_uniques
+
+
+def test_office_catalog_upload_uses_the_same_media_library(media_client):
+    client, storage = media_client
+    body = _png_bytes()
+    path = "/api/v1/sites/worldcashbox/media/catalog-upload"
+    office_manager = auth_header(make_token(role="manager", modules=["products"], token_type="catalog-editor"))
+    uploaded = client.post(
+        path, params={"filename": "test.png"}, content=body,
+        headers={**office_manager, "Content-Type": "image/png"},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    result = uploaded.json()
+    assert result["sha256"] == hashlib.sha256(body).hexdigest()
+    assert len(result["variants"]) == 3
+    assert len(storage.private) == 1
+    listing = client.get("/api/v1/sites/worldcashbox/media", headers=auth_header(make_token()))
+    assert listing.json()[0]["id"] == result["asset_id"]
+    assert listing.json()[0]["versions"][0]["id"] == result["id"]
+
+    repeated = client.post(
+        path, params={"filename": "another.png"}, content=body,
+        headers={**office_manager, "Content-Type": "image/png"},
+    )
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["id"] != result["id"]
+    assert len(storage.private) == 1
+    assert len(storage.public) == 6

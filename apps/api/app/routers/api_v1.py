@@ -4,6 +4,7 @@ import uuid
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
@@ -13,6 +14,8 @@ from app.deps import (
     office_registry_client,
     preview_delivery_client,
     require_admin,
+    require_catalog_edit,
+    require_catalog_read,
     require_edit,
     require_publish,
     require_read,
@@ -34,6 +37,7 @@ from app.schemas import (
     ArticleUpsertOut,
     ArticleUpsertRequest,
     ContentTypeOut,
+    CatalogMediaUploadOut,
     CreateBlogReleaseRequest,
     CreateCatalogReleaseRequest,
     CreateCatalogTaxonomyRevisionRequest,
@@ -545,7 +549,7 @@ def archive_promotion(
 @router.get("/sites/{site_key}/catalog/taxonomy", response_model=EntryOut)
 def get_catalog_taxonomy(
     site_key: str,
-    principal: Principal = Depends(require_read),
+    principal: Principal = Depends(require_catalog_read),
     service: SitesService = Depends(sites_service),
     request_id: str = Depends(request_id_dep),
 ):
@@ -565,7 +569,7 @@ def get_catalog_taxonomy(
 def create_catalog_taxonomy_revision(
     site_key: str,
     body: CreateCatalogTaxonomyRevisionRequest,
-    principal: Principal = Depends(require_edit),
+    principal: Principal = Depends(require_catalog_edit),
     service: SitesService = Depends(sites_service),
     request_id: str = Depends(request_id_dep),
 ):
@@ -590,7 +594,7 @@ def create_catalog_taxonomy_revision(
 @router.get("/sites/{site_key}/products", response_model=list[EntryOut])
 def list_products(
     site_key: str,
-    principal: Principal = Depends(require_read),
+    principal: Principal = Depends(require_catalog_read),
     service: SitesService = Depends(sites_service),
     request_id: str = Depends(request_id_dep),
 ):
@@ -671,7 +675,7 @@ async def _request_sbis_import(
 @router.get("/sites/{site_key}/products/taxonomy-summary")
 def product_taxonomy_summary(
     site_key: str,
-    principal: Principal = Depends(require_read),
+    principal: Principal = Depends(require_catalog_read),
     service: SitesService = Depends(sites_service),
     request_id: str = Depends(request_id_dep),
 ):
@@ -695,7 +699,7 @@ def product_taxonomy_summary(
 @router.get("/sites/{site_key}/products/sbis-import")
 async def get_sbis_import_status(
     site_key: str,
-    principal: Principal = Depends(require_edit),
+    principal: Principal = Depends(require_catalog_edit),
     settings: Settings = Depends(settings_dep),
     request_id: str = Depends(request_id_dep),
 ):
@@ -717,7 +721,7 @@ async def get_sbis_import_status(
 @router.post("/sites/{site_key}/products/sbis-import")
 async def start_sbis_import(
     site_key: str,
-    principal: Principal = Depends(require_edit),
+    principal: Principal = Depends(require_catalog_edit),
     settings: Settings = Depends(settings_dep),
     request_id: str = Depends(request_id_dep),
 ):
@@ -760,7 +764,7 @@ def list_products_for_sbis_sync(
 def create_product(
     site_key: str,
     body: CreateOptionalBaseRevisionRequest,
-    principal: Principal = Depends(require_edit),
+    principal: Principal = Depends(require_catalog_edit),
     service: SitesService = Depends(sites_service),
     request_id: str = Depends(request_id_dep),
 ):
@@ -874,7 +878,7 @@ def set_products_visibility(
 def get_product(
     site_key: str,
     product_id: str,
-    principal: Principal = Depends(require_read),
+    principal: Principal = Depends(require_catalog_read),
     service: SitesService = Depends(sites_service),
     request_id: str = Depends(request_id_dep),
 ):
@@ -895,7 +899,7 @@ def create_product_revision(
     site_key: str,
     product_id: str,
     body: CreateOptionalBaseRevisionRequest,
-    principal: Principal = Depends(require_edit),
+    principal: Principal = Depends(require_catalog_edit),
     service: SitesService = Depends(sites_service),
     request_id: str = Depends(request_id_dep),
 ):
@@ -922,7 +926,7 @@ def archive_product(
     site_key: str,
     product_id: str,
     body: ArchiveEntryRequest,
-    principal: Principal = Depends(require_edit),
+    principal: Principal = Depends(require_catalog_edit),
     service: SitesService = Depends(sites_service),
     request_id: str = Depends(request_id_dep),
 ):
@@ -1599,10 +1603,38 @@ def complete_media_upload(
     return _media_version_out(version, service)
 
 
+@router.post("/sites/{site_key}/media/catalog-upload", response_model=CatalogMediaUploadOut)
+async def upload_catalog_image(
+    site_key: str,
+    request: Request,
+    filename: str = Query(min_length=1, max_length=255),
+    principal: Principal = Depends(require_catalog_edit),
+    service: MediaService = Depends(media_service),
+    settings: Settings = Depends(settings_dep),
+    request_id: str = Depends(request_id_dep),
+):
+    body = bytearray()
+    try:
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > settings.media_max_upload_bytes:
+                raise ServiceError(413, "media_size_invalid", "Image exceeds the upload limit")
+            body.extend(chunk)
+        version = await run_in_threadpool(
+            service.upload_catalog_image,
+            org_id=principal.org_id, site_key=site_key, actor_sub=principal.sub,
+            request_id=request_id, filename=filename,
+            media_type=request.headers.get("content-type", ""), body=bytes(body),
+        )
+        return CatalogMediaUploadOut(asset_id=version.asset_id, **_media_version_out(version, service).model_dump())
+    except ServiceError as exc:
+        return _error_response(status_code=exc.status_code, code=exc.code,
+                               message=exc.message, request_id=request_id, details=exc.details)
+
+
 @router.get("/sites/{site_key}/media", response_model=list[MediaAssetOut])
 def list_media(
     site_key: str,
-    principal: Principal = Depends(require_read),
+    principal: Principal = Depends(require_catalog_read),
     service: MediaService = Depends(media_service),
     request_id: str = Depends(request_id_dep),
 ):

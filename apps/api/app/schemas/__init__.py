@@ -334,6 +334,10 @@ class MediaVersionOut(BaseModel):
     variants: list[MediaVariantOut]
 
 
+class CatalogMediaUploadOut(MediaVersionOut):
+    asset_id: uuid.UUID
+
+
 class MediaAssetOut(BaseModel):
     id: uuid.UUID
     title: str

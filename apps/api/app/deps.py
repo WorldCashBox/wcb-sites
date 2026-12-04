@@ -73,6 +73,31 @@ def require_edit(principal: Principal = Depends(current_principal)) -> Principal
     return principal
 
 
+def _catalog_principal(permission: Permission):
+    def authorize(
+        site_key: str,
+        request: Request,
+        settings: Settings = Depends(settings_dep),
+    ) -> Principal:
+        from fastapi import HTTPException
+
+        try:
+            token = extract_access_token(request, settings)
+            principal = authenticate_office_token(
+                token, settings, allow_catalog_editor=site_key == "worldcashbox"
+            )
+            principal.require(permission)
+            return principal
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
+
+    return authorize
+
+
+require_catalog_read = _catalog_principal(Permission.READ)
+require_catalog_edit = _catalog_principal(Permission.EDIT)
+
+
 def require_sbis_sync_edit(
     request: Request,
     settings: Settings = Depends(settings_dep),

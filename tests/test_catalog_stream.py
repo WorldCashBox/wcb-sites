@@ -416,3 +416,21 @@ def test_office_directory_is_scoped_and_includes_hidden_products(client):
     row = next(item for item in rows if item["entry_key"] == "product:office-directory-sku")
     assert row["current_revision"]["payload"] == {"name": "office-directory-sku"}
     assert client.get("/api/v1/sites", headers=machine()).status_code == 401
+
+
+def test_office_editor_token_is_limited_to_catalog_operations(client):
+    path = "/api/v1/sites/worldcashbox"
+    headers = auth_header(make_token(role="manager", modules=["products"], token_type="catalog-editor"))
+    assert client.get(path + "/products", headers=headers).status_code == 200
+    assert client.get(path + "/catalog/taxonomy", headers=headers).status_code == 200
+    assert _product(client, headers, "office-test", "onlainkassy").status_code == 200
+
+    for suffix in ("/products/visibility", "/catalog/releases", "/media/uploads"):
+        assert client.post(path + suffix, headers=headers, json={}).status_code == 401
+    assert client.get("/api/v1/sites/other/products", headers=headers).status_code == 401
+
+    reader = auth_header(make_token(role="viewer", modules=["products"], token_type="catalog-editor"))
+    assert client.get(path + "/products", headers=reader).status_code == 200
+    assert _product(client, reader, "office-test-2", "onlainkassy").status_code == 403
+    foreign = auth_header(make_token(org_id="other", modules=["products"], token_type="catalog-editor"))
+    assert client.get(path + "/products", headers=foreign).status_code == 403

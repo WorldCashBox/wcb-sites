@@ -158,7 +158,12 @@ def authenticate_article_machine_token(
     )
 
 
-def authenticate_office_token(token: str, settings: Settings) -> Principal:
+def authenticate_office_token(
+    token: str,
+    settings: Settings,
+    *,
+    allow_catalog_editor: bool = False,
+) -> Principal:
     if not settings.auth_configured():
         raise AuthError(status.HTTP_503_SERVICE_UNAVAILABLE, "auth_not_configured")
 
@@ -179,7 +184,9 @@ def authenticate_office_token(token: str, settings: Settings) -> Principal:
     except PyJWTError as exc:
         raise AuthError(status.HTTP_401_UNAUTHORIZED, "unauthorized") from exc
 
-    if claims.get("type") != "access":
+    token_type = claims.get("type")
+    is_catalog_editor = allow_catalog_editor and token_type == "catalog-editor"
+    if token_type != "access" and not is_catalog_editor:
         raise AuthError(status.HTTP_401_UNAUTHORIZED, "unauthorized")
 
     for key in ("sub", "org_id"):
@@ -187,12 +194,16 @@ def authenticate_office_token(token: str, settings: Settings) -> Principal:
         if not isinstance(value, str) or not value.strip():
             raise AuthError(status.HTTP_401_UNAUTHORIZED, "unauthorized")
 
+    if is_catalog_editor and claims["org_id"] != "wcb":
+        raise AuthError(status.HTTP_403_FORBIDDEN, "office_catalog_scope_forbidden")
+
+    required_module = "products" if is_catalog_editor else OFFICE_MODULE_ID
     modules = claims.get("modules")
     if (
         not isinstance(modules, list)
         or len(modules) == 0
         or not all(isinstance(item, str) and item.strip() for item in modules)
-        or OFFICE_MODULE_ID not in modules
+        or required_module not in modules
     ):
         raise AuthError(status.HTTP_403_FORBIDDEN, "module_forbidden")
 

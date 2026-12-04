@@ -75,6 +75,25 @@ class MediaService:
         self.db.refresh(session)
         return session, target.url, target.headers
 
+    def upload_catalog_image(
+        self, *, org_id: str, site_key: str, actor_sub: str, request_id: str,
+        filename: str, media_type: str, body: bytes,
+    ) -> MediaVersion:
+        session, _, _ = self.create_upload_intent(
+            org_id=org_id, site_key=site_key, actor_sub=actor_sub, request_id=request_id,
+            filename=filename, media_type=media_type, byte_size=len(body),
+            sha256=content_sha256(body), title=None,
+        )
+        try:
+            self.storage.put_private(key=session.object_key, body=body, media_type=session.declared_media_type)
+        except MediaStorageError as exc:
+            self._fail_session(session, "media_storage_unavailable")
+            raise ServiceError(503, "media_storage_unavailable", "Media storage is unavailable") from exc
+        return self.complete_upload(
+            org_id=org_id, site_key=site_key, session_id=session.id,
+            actor_sub=actor_sub, request_id=request_id,
+        )
+
     def complete_upload(
         self, *, org_id: str, site_key: str, session_id: uuid.UUID,
         actor_sub: str, request_id: str,
@@ -136,7 +155,7 @@ class MediaService:
         try:
             for name, variant_body, width, height in variants:
                 digest = hashlib.sha256(variant_body).hexdigest()
-                key = f"variants/{site.id}/{session.declared_sha256}/{name}-{digest}.webp"
+                key = f"variants/{site.id}/{version.id}/{name}-{digest}.webp"
                 self.storage.put_public(key=key, body=variant_body, media_type="image/webp")
                 self.db.add(MediaVariant(
                     org_id=org_id, site_id=site.id, version_id=version.id, name=name,
