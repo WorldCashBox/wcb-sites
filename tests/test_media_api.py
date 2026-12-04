@@ -3,6 +3,9 @@ from __future__ import annotations
 import hashlib
 import io
 import uuid
+from datetime import datetime, timedelta, timezone
+
+import jwt
 
 import pytest
 from PIL import Image, PngImagePlugin
@@ -255,3 +258,40 @@ def test_office_catalog_upload_uses_the_same_media_library(media_client):
     assert repeated.json()["id"] != result["id"]
     assert len(storage.private) == 1
     assert len(storage.public) == 6
+
+
+def test_office_directory_resolves_product_images(media_client):
+    client, _ = media_client
+    base = "/api/v1/sites/worldcashbox"
+    headers = auth_header(make_token(role="manager"))
+    uploaded = client.post(
+        base + "/media/catalog-upload", params={"filename": "POS.png"}, content=_png_bytes(),
+        headers={**headers, "Content-Type": "image/png"},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    photo = uploaded.json()
+
+    def create_product(product_id, **fields):
+        saved = client.post(base + "/products", headers=headers, json={"payload": {
+            "id": product_id, "name": product_id, "category": "equipment",
+            "description": "Catalog product", "features": [], "gallery": [], **fields,
+        }})
+        assert saved.status_code == 200, saved.text
+
+    create_product("office-primary", image="/images/old.png", gallery=[{
+        "asset_id": photo["asset_id"], "version_id": photo["id"], "variant": "lg", "alt": "POS",
+    }])
+    create_product("office-legacy", images=["/images/legacy.png"])
+    create_product("office-no-photo", image="//example.org/tracker")
+    now = datetime.now(timezone.utc)
+    token = jwt.encode({
+        "iss": JWT_ISSUER, "aud": "wcb-sites-catalog-directory", "sub": "office-product-directory",
+        "org_id": "wcb", "site_key": "worldcashbox", "type": "catalog-directory",
+        "iat": now, "exp": now + timedelta(minutes=1),
+    }, JWT_SECRET, algorithm="HS256")
+    directory = client.get(base + "/catalog/office-directory", headers=auth_header(token))
+    assert directory.status_code == 200, directory.text
+    urls = {row["entry_key"]: row["image_url"] for row in directory.json()}
+    assert urls["product:office-primary"] == next(v["url"] for v in photo["variants"] if v["name"] == "lg")
+    assert urls["product:office-legacy"] == "https://worldcashbox.ru/images/legacy.png"
+    assert urls["product:office-no-photo"] is None

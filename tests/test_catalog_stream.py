@@ -415,6 +415,7 @@ def test_office_directory_is_scoped_and_includes_hidden_products(client):
     rows = response.json()
     row = next(item for item in rows if item["entry_key"] == "product:office-directory-sku")
     assert row["current_revision"]["payload"] == {"name": "office-directory-sku"}
+    assert row["image_url"] is None
     assert client.get("/api/v1/sites", headers=machine()).status_code == 401
 
 

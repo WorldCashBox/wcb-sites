@@ -30,6 +30,7 @@ from app.models import (
     Release,
     ReleaseItem,
     Revision,
+    SiteRef,
     release_delivery_key,
 )
 from app.repositories import (
@@ -627,6 +628,33 @@ class SitesService:
             ).all()
         )
         return site, content_type, sorted(rows, key=lambda row: row[0].entry_key)
+
+    def media_variant_keys(
+        self, site: SiteRef, version_ids: set[uuid.UUID]
+    ) -> dict[tuple[uuid.UUID, uuid.UUID, str], str]:
+        rows = self.db.execute(
+            select(MediaVersion.asset_id, MediaVariant.version_id, MediaVariant.name, MediaVariant.object_key)
+            .select_from(MediaVariant)
+            .join(
+                MediaVersion,
+                (MediaVersion.org_id == MediaVariant.org_id)
+                & (MediaVersion.site_id == MediaVariant.site_id)
+                & (MediaVersion.id == MediaVariant.version_id),
+            )
+            .join(
+                MediaAsset,
+                (MediaAsset.org_id == MediaVersion.org_id)
+                & (MediaAsset.site_id == MediaVersion.site_id)
+                & (MediaAsset.id == MediaVersion.asset_id),
+            )
+            .where(
+                MediaVariant.org_id == site.org_id,
+                MediaVariant.site_id == site.id,
+                MediaVariant.version_id.in_(version_ids),
+                MediaAsset.archived_at.is_(None),
+            )
+        )
+        return {(asset_id, version_id, name): key for asset_id, version_id, name, key in rows}
 
     def list_product_taxonomy(self, org_id: str, site_key: str):
         site = self._require_site(org_id, site_key)
