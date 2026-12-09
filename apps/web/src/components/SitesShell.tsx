@@ -211,15 +211,12 @@ export function SitesShell({
   const within = pathWithinSite(pathname, siteKey)
   const meta = TITLES.find((item) => item.match(within)) ?? TITLES[0]
   const siteName = site?.name || siteKey
-  const usesOfficeCatalog = siteKey === 'worldcashbox' && site?.org_id === 'wcb'
-  const sections = NAV.filter(({ id }) =>
-    id !== 'settings' && (id !== 'categories' || !usesOfficeCatalog),
-  )
+  const sections = NAV.filter(({ id }) => id !== 'settings')
 
   const nav: AppShellNavItem[] = [
     ...sections.map(({ id, suffix, label, icon: Icon, match }) => ({
       id,
-      label: usesOfficeCatalog && id === 'products' ? 'Товары на сайте' : label,
+      label,
       href: siteAppPath(siteKey, suffix),
       active: match(within),
       icon: <Icon size={18} />,
@@ -290,7 +287,7 @@ export function SitesShell({
         active: within.startsWith('/settings'),
         icon: <IconSettings size={18} />,
       }}
-      title={usesOfficeCatalog && within === '/products' ? 'Товары на сайте' : meta.title}
+      title={meta.title}
       mainWide={meta.wide}
       pageActions={pageActions}
       themeStorageKey="wcb_sites_theme"
