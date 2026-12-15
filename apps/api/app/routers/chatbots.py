@@ -1,0 +1,109 @@
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.deps import db_dep, request_id_dep, require_admin
+from app.models import AuditEvent
+from app.routers.leads import machine, scope
+
+router = APIRouter()
+
+
+class Turn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    external_id: UUID
+    conversationId: UUID
+    message: str = Field(min_length=1, max_length=500)
+    answer: str = Field(min_length=1, max_length=20000)
+
+
+@router.post("/internal/{site_key}/turns")
+def turn(body: Turn, params=Depends(machine), db: Session = Depends(db_dep)):
+    if not profile(db, params)["history_enabled"]:
+        return {"created": False}
+    inserted = db.scalar(text("""
+        INSERT INTO assistant_turns(org_id,site_id,external_id,conversation_id,message,answer)
+        VALUES (:org,:site,:external_id,:conversationId,:message,:answer)
+        ON CONFLICT DO NOTHING RETURNING external_id
+    """), dict(params, **body.model_dump()))
+    db.commit()
+    return {"created": bool(inserted)}
+
+
+@router.get("/sites/{site_key}/conversations")
+def conversations(site_key: str, response: Response, offset: int = Query(0, ge=0),
+                  principal=Depends(require_admin), db: Session = Depends(db_dep)):
+    response.headers["Cache-Control"] = "private, no-store"
+    params = scope(db, principal.org_id, site_key)
+    rows = db.execute(text("""
+        WITH recent AS (
+            SELECT conversation_id, max(created_at) AS latest FROM assistant_turns
+            WHERE org_id=:org AND site_id=:site GROUP BY conversation_id
+            ORDER BY latest DESC, conversation_id LIMIT 21 OFFSET :offset
+        )
+        SELECT r.conversation_id AS id, r.latest, (
+            SELECT payload->>'name' FROM site_leads
+            WHERE org_id=:org AND site_id=:site
+            AND payload->>'conversationId'=r.conversation_id::text
+            ORDER BY created_at DESC LIMIT 1
+        ) AS name, (
+            SELECT jsonb_agg(jsonb_build_object('message', message, 'answer', answer,
+                'time',created_at) ORDER BY created_at,external_id)
+            FROM assistant_turns t WHERE t.org_id=:org AND t.site_id=:site
+            AND t.conversation_id=r.conversation_id
+        ) AS turns FROM recent r ORDER BY r.latest DESC, r.conversation_id
+    """), dict(params, offset=offset)).mappings().all()
+    return {"items": [dict(row) for row in rows[:20]], "more": len(rows) > 20}
+
+
+class Profile(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=80)
+    welcome: str = Field(min_length=1, max_length=1000)
+    history_enabled: bool
+    version: int = Field(ge=0)
+
+
+def profile(db, params):
+    row = db.execute(text("""
+        SELECT name, welcome, history_enabled, version FROM site_chatbots
+        WHERE org_id=:org AND site_id=:site
+    """), params).mappings().first()
+    return dict(row) if row else dict(name="", welcome="", history_enabled=False, version=0)
+
+
+@router.get("/internal/{site_key}/chatbot")
+def widget(params=Depends(machine), db: Session = Depends(db_dep)):
+    return profile(db, params)
+
+
+@router.get("/sites/{site_key}/chatbot")
+def settings(site_key: str, principal=Depends(require_admin), db: Session = Depends(db_dep)):
+    return profile(db, scope(db, principal.org_id, site_key))
+
+
+@router.put("/sites/{site_key}/chatbot")
+def configure(site_key: str, body: Profile, principal=Depends(require_admin),
+              db: Session = Depends(db_dep), request_id=Depends(request_id_dep)):
+    params = scope(db, principal.org_id, site_key)
+    query = """
+        INSERT INTO site_chatbots(org_id,site_id,name,welcome,history_enabled,version)
+        VALUES (:org,:site,:name,:welcome,:history_enabled,1)
+        ON CONFLICT DO NOTHING
+    """ if not body.version else """
+        UPDATE site_chatbots SET name=:name, welcome=:welcome,
+        history_enabled=:history_enabled, version=version+1
+        WHERE org_id=:org AND site_id=:site AND version=:version
+    """
+    row = db.execute(text(query + " RETURNING name,welcome,history_enabled,version"),
+                     dict(params, **body.model_dump())).mappings().first()
+    if not row:
+        raise HTTPException(409, "Refresh chatbot settings")
+    db.add(AuditEvent(org_id=principal.org_id, site_id=params["site"], actor_sub=principal.sub,
+                      action="chatbot.configure", entity_type="chatbot",
+                      entity_id=str(params["site"]), result="success", request_id=request_id))
+    db.commit()
+    return dict(row)

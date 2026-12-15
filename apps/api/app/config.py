@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     )
 
     app_env: str = "development"
+    site_ingest_tokens: dict[str, dict[str, str]] = Field(default_factory=dict, repr=False)
     database_url: str = "postgresql+psycopg://sites:sites@localhost:5434/wcb_sites"
     database_connect_timeout_seconds: int = 3
 
@@ -60,6 +61,8 @@ class Settings(BaseSettings):
         default=10_485_760, ge=1_048_576, le=20_971_520
     )
     release_catalog_delivery_secret: str = ""
+    evobox_catalog_origin: str = ""
+    evobox_catalog_delivery_secret: str = Field(default="", repr=False)
     release_catalog_receive_path: str = "/api/cms-catalog-release/receive"
     release_catalog_deployment_path: str = "/api/cms-catalog-release/deployment"
     release_blog_snapshot_max_bytes: int = Field(

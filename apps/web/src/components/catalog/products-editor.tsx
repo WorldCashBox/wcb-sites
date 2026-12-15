@@ -23,7 +23,18 @@ import {
 } from '@/lib/releases'
 import styles from './ProductsEditor.module.css'
 
+type EvoDetails = {
+  slug: string
+  shortDescription: string
+  status: string
+  priceNote?: string
+  statusNote?: string
+  sourceUrl: string
+}
+
 type ProductPayload = {
+  specifications?: Record<string, string>
+  storefront?: { evobox: EvoDetails; specOrder: string[]; hasGallery: boolean }
   id: string
   name: string
   category: string
@@ -154,6 +165,11 @@ function normalizeProduct(payload: ProductPayload): ProductPayload {
 
 function productValidationMessage(payload: ProductPayload): string {
   if (!payload.id.trim()) return 'Введите код товара, чтобы сохранить карточку.'
+  if (payload.storefront) {
+    if (!payload.image?.trim()) return 'Укажите путь к фотографии на сайте.'
+    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(payload.id)) return 'Используйте латинские буквы нижнего регистра, цифры и дефис.'
+    if (!payload.storefront.evobox.shortDescription.trim()) return 'Заполните краткое описание.'
+  }
   if (!payload.name.trim()) return 'Укажите название товара.'
   if (!payload.category) return 'Выберите категорию.'
   if (!payload.description.trim()) return 'Добавьте описание товара.'
@@ -848,6 +864,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
         id: snapshot.id.trim(),
         features: snapshot.features.map((feature) => feature.trim()).filter(Boolean),
       }
+      if (!entry && payload.storefront) payload.storefront.evobox.slug = payload.id
       savingRef.current = true
       setBusy(true)
       setMessage('')
@@ -1032,6 +1049,11 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
     setSelectedIds(new Set())
     setEntry(null)
     const empty = emptyProduct()
+    if (siteKey === 'evobox') {
+      empty.storefront = { evobox: { slug: '', shortDescription: '', status: 'current', sourceUrl: '' }, specOrder: [], hasGallery: false }
+      empty.specifications = {}
+      empty.price = 0
+    }
     setForm(empty)
     setBaseline(structuredClone(empty))
     setDrawerOpen(true)
@@ -1039,6 +1061,14 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
     setMessage('')
     setTone('info')
     setSavedFlash(false)
+  }
+
+  function updateEvo(patch: Partial<EvoDetails>) {
+    changeForm(current => {
+      const sf = current.storefront
+      if (!sf) return current
+      return { ...current, storefront: { ...sf, evobox: { ...sf.evobox, ...patch } } }
+    })
   }
 
   function resetDrawer() {
@@ -1919,6 +1949,22 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
               {entry && form.sbisId ? (
                 <p className="field-hint">Название и цена изменяются в СБИС.</p>
               ) : null}
+              {siteKey === 'evobox' && form.storefront && (
+                <>
+                  <Field label="Путь к фотографии на сайте" value={form.image ?? ''}
+                    onChange={image => changeForm(current => ({ ...current, image }))} />
+                  <Field label="Краткое описание" multiline value={form.storefront.evobox.shortDescription}
+                    onChange={shortDescription => updateEvo({ shortDescription })} />
+                  <Field label="Пояснение к цене" value={form.storefront.evobox.priceNote ?? ''}
+                    onChange={priceNote => updateEvo({ priceNote })} />
+                  <SelectField label="Статус модели" value={form.storefront.evobox.status}
+                    options={[{ value: 'current', label: 'Актуальная' }, { value: 'archive', label: 'Архивная' },
+                      { value: 'discontinued', label: 'Снята с производства' }]}
+                    onChange={status => updateEvo({ status })} />
+                  <Field label="Комментарий к статусу" value={form.storefront.evobox.statusNote ?? ''}
+                    onChange={statusNote => updateEvo({ statusNote })} />
+                </>
+              )}
               <Field
                 label="Описание"
                 value={form.description}

@@ -75,6 +75,20 @@ const NAV: NavDef[] = [
     match: (path) => path.startsWith('/promotions'),
   },
   {
+    id: 'conversations',
+    suffix: '/conversations',
+    label: 'Чат-бот',
+    icon: IconArticles,
+    match: (path) => path === '/conversations',
+  },
+  {
+    id: 'leads',
+    suffix: '/leads',
+    label: 'Заявки',
+    icon: IconArticles,
+    match: (path) => path === '/leads',
+  },
+  {
     id: 'products',
     suffix: '/products',
     label: 'Товары',
@@ -146,6 +160,14 @@ const TITLES: Array<{
     title: 'Акции',
     lead: 'Карточки акций на сайте',
     wide: true,
+  },
+  {
+    match: (path) => path === '/leads',
+    title: 'Заявки',
+  },
+  {
+    match: (path) => path === '/conversations',
+    title: 'Чат-бот',
   },
   {
     match: (path) => path === '/products',

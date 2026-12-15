@@ -184,15 +184,15 @@ def test_release_snapshot_immutable_after_new_draft(client, db_session):
     assert release.snapshot["entries"][0]["payload"] == PAGE_HOME_DEFAULT_PAYLOAD
 
 
-def test_manager_cannot_publish_or_rollback(client, db_session):
+def test_manager_can_publish_but_cannot_rollback(client, db_session):
     revision_id = _home_revision_id(client)
-    denied = _create_release(client, revision_id, role="manager")
+    denied = _create_release(client, revision_id, role="viewer")
     assert denied.status_code == 403
     assert denied.json()["error"]["code"] == "permission_forbidden"
 
-    admin_created = _create_release(client, revision_id)
-    assert admin_created.status_code == 200
-    release = db_session.get(Release, uuid.UUID(admin_created.json()["id"]))
+    created = _create_release(client, revision_id, role="manager")
+    assert created.status_code == 200
+    release = db_session.get(Release, uuid.UUID(created.json()["id"]))
     _mark_succeeded_and_observe(db_session, release)
 
     rollback = client.post(

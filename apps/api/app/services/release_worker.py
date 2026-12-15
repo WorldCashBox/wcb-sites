@@ -26,6 +26,7 @@ from app.models import (
     ObservedDeployment,
     OutboxEvent,
     Release,
+    SiteRef,
 )
 from app.repositories import AuditRepository
 
@@ -73,6 +74,27 @@ class ReleaseWorker:
     def _delivery_client(self, release: Release) -> ReleaseDeliveryClient:
         stream = getattr(release, "stream", RELEASE_STREAM_CONTENT) or RELEASE_STREAM_CONTENT
         if stream == RELEASE_STREAM_CATALOG:
+            site = self.db.get(SiteRef, release.site_id)
+            if (not site or not site.active or site.org_id != "wcb" or release.org_id != site.org_id
+                    or release.snapshot.get("site_key") != site.site_key
+                    or release.snapshot.get("org_id") != site.org_id):
+                raise ReleaseDeliveryError("release_not_configured", "Catalog target mismatch")
+            if site.site_key != "worldcashbox":
+                origin = self.settings.evobox_catalog_origin.rstrip("/")
+                secret = self.settings.evobox_catalog_delivery_secret.strip()
+                if (site.site_key != "evobox" or not site.registry_id
+                        or origin not in {"https://evoboxvl.ru", "https://www.evoboxvl.ru"}
+                        or len(secret) < 32 or secret == self.settings.release_catalog_delivery_secret.strip()
+                        or origin == self.settings.release_site_origin.rstrip("/")):
+                    raise ReleaseDeliveryError("release_not_configured", "Invalid EVOBOX target")
+                return ReleaseDeliveryClient(
+                    self.settings.model_copy(update={
+                        "release_site_origin": origin,
+                        "release_catalog_delivery_secret": secret,
+                        "release_catalog_receive_path": "/api/cms-catalog-release/receive",
+                        "release_catalog_deployment_path": "/api/cms-catalog-release/deployment",
+                    }), transport=self.client.transport, stream=stream,
+                )
             return self.catalog_client
         if stream == RELEASE_STREAM_BLOG:
             return self.blog_client

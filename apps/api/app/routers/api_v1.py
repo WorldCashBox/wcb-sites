@@ -9,6 +9,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.config import Settings
+from app.routers.leads import router as leads_router
+from app.routers.chatbots import router as chatbots_router
 from app.deps import (
     db_dep,
     office_registry_client,
@@ -83,6 +85,8 @@ from app.services.sites import ServiceError, SitesService
 from app.services.media import MediaService
 
 router = APIRouter(prefix="/api/v1")
+router.include_router(leads_router)
+router.include_router(chatbots_router)
 router.include_router(catalog_directory_router)
 
 
@@ -1332,7 +1336,7 @@ def rollback_catalog_release(
     try:
         target = service.releases.get_by_id(
             principal.org_id,
-            service._require_release_site(principal.org_id, site_key).id,
+            service._require_release_site(principal.org_id, site_key, stream="catalog").id,
             release_id,
         )
         if target is None or getattr(target, "stream", "content") != "catalog":
@@ -1367,7 +1371,7 @@ def retry_catalog_release(
     try:
         target = service.releases.get_by_id(
             principal.org_id,
-            service._require_release_site(principal.org_id, site_key).id,
+            service._require_release_site(principal.org_id, site_key, stream="catalog").id,
             release_id,
         )
         if target is None or getattr(target, "stream", "content") != "catalog":

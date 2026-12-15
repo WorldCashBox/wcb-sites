@@ -2042,7 +2042,7 @@ class SitesService:
     def list_releases(
         self, org_id: str, site_key: str, *, stream: str = RELEASE_STREAM_CONTENT, limit: int = 50
     ):
-        site = self._require_release_site(org_id, site_key)
+        site = self._require_release_site(org_id, site_key, stream=stream)
         releases = self.releases.list_for_site_env(
             org_id, site.id, RELEASE_ENVIRONMENT_PRODUCTION, stream=stream, limit=limit
         )
@@ -2057,7 +2057,7 @@ class SitesService:
     def get_deployment(
         self, org_id: str, site_key: str, *, stream: str = RELEASE_STREAM_CONTENT
     ):
-        site = self._require_release_site(org_id, site_key)
+        site = self._require_release_site(org_id, site_key, stream=stream)
         environment = RELEASE_ENVIRONMENT_PRODUCTION
         desired = self.releases.get_latest(org_id, site.id, environment, stream=stream)
         observed = self.observed.get(org_id, site.id, environment, stream=stream)
@@ -2179,7 +2179,7 @@ class SitesService:
         expected_observed_release_id: uuid.UUID | None,
         request_id: str,
     ) -> tuple[Release, list[ReleaseItem]]:
-        site = self._require_release_site(org_id, site_key)
+        site = self._require_release_site(org_id, site_key, stream=RELEASE_STREAM_CATALOG)
         if self.sites.lock_by_id(org_id, site.id) is None:
             raise ServiceError(404, "site_not_found", f"Site '{site_key}' not found")
         taxonomy_type = self.content_types.get(
@@ -2326,10 +2326,11 @@ class SitesService:
         expected_observed_release_id: uuid.UUID | None,
         request_id: str,
     ) -> tuple[Release, list[ReleaseItem]]:
-        site = self._require_release_site(org_id, site_key)
+        site = self._require_release_site(org_id, site_key, stream=RELEASE_STREAM_CATALOG)
         target = self.releases.get_by_id(org_id, site.id, target_release_id)
         if (
             target is None
+            or (site_key == "evobox" and target.stream != RELEASE_STREAM_CATALOG)
             or target.environment != RELEASE_ENVIRONMENT_PRODUCTION
             or target.status != "succeeded"
         ):
@@ -2373,7 +2374,7 @@ class SitesService:
         release_id: uuid.UUID,
         request_id: str,
     ) -> tuple[Release, list[ReleaseItem]]:
-        site = self._require_release_site(org_id, site_key)
+        site = self._require_release_site(org_id, site_key, stream=RELEASE_STREAM_CATALOG)
 
         # Lock order must match the worker: active outbox event(s) -> release.
         active_events = list(
@@ -2399,7 +2400,8 @@ class SitesService:
             )
             .with_for_update()
         ).first()
-        if release is None or release.environment != RELEASE_ENVIRONMENT_PRODUCTION:
+        if (release is None or release.environment != RELEASE_ENVIRONMENT_PRODUCTION
+                or (site_key == "evobox" and release.stream != RELEASE_STREAM_CATALOG)):
             raise ServiceError(404, "release_not_found", "Release not found")
         if release.status not in {"failed", "unknown"}:
             raise ServiceError(
@@ -2942,7 +2944,11 @@ class SitesService:
             return "pending"
         return "drift"
 
-    def _require_release_site(self, org_id: str, site_key: str):
+    def _require_release_site(self, org_id: str, site_key: str, *, stream=RELEASE_STREAM_CONTENT):
+        if org_id == "wcb" and site_key == "evobox" and stream == RELEASE_STREAM_CATALOG:
+            site = self._require_site(org_id, site_key)
+            if site.registry_id is not None:
+                return site
         if org_id != "wcb" or site_key != "worldcashbox":
             raise ServiceError(404, "site_not_found", "Release target not configured")
         return self._require_site(org_id, site_key)

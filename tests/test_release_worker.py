@@ -971,14 +971,14 @@ def test_partial_unique_index_rejects_two_active_outbox_events(
         db.close()
 
 
-def test_manager_cannot_retry_and_cross_org_hidden(client, db_session, seeded_db):
+def test_manager_can_retry_viewer_denied_and_cross_org_hidden(client, db_session, seeded_db):
     release = _create_queued_release(db_session, seeded_db)
     release.status = "failed"
     db_session.commit()
 
     denied = client.post(
         f"/api/v1/sites/worldcashbox/releases/{release.id}/retry",
-        headers=auth_header(make_token(role="manager")),
+        headers=auth_header(make_token(role="viewer")),
     )
     assert denied.status_code == 403
 
@@ -990,7 +990,7 @@ def test_manager_cannot_retry_and_cross_org_hidden(client, db_session, seeded_db
 
     queued = client.post(
         f"/api/v1/sites/worldcashbox/releases/{release.id}/retry",
-        headers=auth_header(make_token()),
+        headers=auth_header(make_token(role="manager")),
     )
     assert queued.status_code == 200
     again = client.post(
