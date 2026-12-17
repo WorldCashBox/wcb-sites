@@ -437,7 +437,7 @@ export function PublishPanel({ catalogOnly = false }: { catalogOnly?: boolean })
 
           <Panel
             title="Каталог"
-            lead="Товары и категории. Релиз доставляет snapshot; публичный сайт читает pin (CMS_CATALOG_PUBLIC_RELEASE_ID) — новый release не становится публичным сам."
+            lead="Товары и категории. После успешной доставки релиз автоматически становится текущей публичной версией; CMS_CATALOG_PUBLIC_RELEASE_ID остаётся резервным pin для совместимости."
             headingId="publish-catalog"
           >
             {catalogDeploy && (
