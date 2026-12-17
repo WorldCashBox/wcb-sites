@@ -51,6 +51,9 @@ function formatError(error: unknown): string {
 
 export function PublishPanel({ catalogOnly = false }: { catalogOnly?: boolean }) {
   const { siteKey } = useActiveSite()
+  // EVOBOX currently exposes the catalog stream only; do not query unsupported
+  // homepage/blog endpoints and turn expected 404s into a false global error.
+  const catalogOnlySite = catalogOnly || siteKey === 'evobox'
   const [loadState, setLoadState] = useState<LoadState>('loading')
   const [message, setMessage] = useState('')
   const [actionError, setActionError] = useState('')
@@ -81,7 +84,7 @@ export function PublishPanel({ catalogOnly = false }: { catalogOnly?: boolean })
       setMessage('')
     }
     try {
-      if (catalogOnly) {
+      if (catalogOnlySite) {
         const [releases, deployment] = await Promise.all([
           apiFetch<ReleaseRow[]>(siteApiPath(siteKey, '/catalog/releases')),
           apiFetch<DeploymentState>(siteApiPath(siteKey, '/catalog/deployment')),
@@ -137,7 +140,7 @@ export function PublishPanel({ catalogOnly = false }: { catalogOnly?: boolean })
       setLoadState('error')
       setMessage(formatError(error))
     }
-  }, [catalogOnly, siteKey])
+  }, [catalogOnlySite, siteKey])
 
   useEffect(() => {
     void refresh()
@@ -352,7 +355,7 @@ export function PublishPanel({ catalogOnly = false }: { catalogOnly?: boolean })
 
       {loadState === 'ready' && (
         <>
-          {!catalogOnly ? <Panel
+          {!catalogOnlySite ? <Panel
             title="Изменения сайта"
             lead="Главная и акции. Сначала сохраните черновики в разделах, затем опубликуйте здесь."
             headingId="publish-content"
@@ -471,7 +474,7 @@ export function PublishPanel({ catalogOnly = false }: { catalogOnly?: boolean })
             />
           </Panel>
 
-          {!catalogOnly ? <Panel
+          {!catalogOnlySite ? <Panel
             title="Блог"
             lead="Статьи. Релиз доставляет snapshot; публичный сайт читает pin (CMS_BLOG_PUBLIC_RELEASE_ID) — новый release не становится публичным сам. Content Hub machine sync может создать release автоматически."
             headingId="publish-blog"
