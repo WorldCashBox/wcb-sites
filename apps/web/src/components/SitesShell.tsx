@@ -233,7 +233,8 @@ export function SitesShell({
   const within = pathWithinSite(pathname, siteKey)
   const meta = TITLES.find((item) => item.match(within)) ?? TITLES[0]
   const siteName = site?.name || siteKey
-  const sections = NAV.filter(({ id }) => id !== 'settings')
+  const hiddenForSite = new Set(siteKey === 'evobox' ? ['home', 'promotions', 'articles'] : [])
+  const sections = NAV.filter(({ id }) => id !== 'settings' && !hiddenForSite.has(id))
 
   const nav: AppShellNavItem[] = [
     ...sections.map(({ id, suffix, label, icon: Icon, match }) => ({
