@@ -166,7 +166,7 @@ function normalizeProduct(payload: ProductPayload): ProductPayload {
 function productValidationMessage(payload: ProductPayload): string {
   if (!payload.id.trim()) return 'Введите код товара, чтобы сохранить карточку.'
   if (payload.storefront) {
-    if (!payload.image?.trim()) return 'Укажите путь к фотографии на сайте.'
+    if (!payload.image?.trim() && !payload.gallery?.length) return 'Выберите изображение в медиатеке.'
     if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(payload.id)) return 'Используйте латинские буквы нижнего регистра, цифры и дефис.'
     if (!payload.storefront.evobox.shortDescription.trim()) return 'Заполните краткое описание.'
   }

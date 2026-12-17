@@ -141,7 +141,7 @@ export function MediaLibrary() {
       ) : (
         <ul className="sites-media-grid">
           {filtered.map((asset) => {
-            const version = asset.versions[0]
+            const version = asset.versions[asset.versions.length - 1]
             const preview =
               version?.variants.find((v) => v.name === 'sm') ||
               version?.variants[0]
