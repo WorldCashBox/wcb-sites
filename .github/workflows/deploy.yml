@@ -1,8 +1,5 @@
 name: Deploy to Production
 on:
-  push:
-    branches: [main]
-    paths-ignore: ['docs/**', '*.md']
   workflow_dispatch:
 concurrency:
   group: deploy-production
