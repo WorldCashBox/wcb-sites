@@ -11,6 +11,8 @@ from app.routers.leads import machine, scope
 
 router = APIRouter()
 
+# Keep the admin chatbot configuration route in the production API contract.
+
 
 class Turn(BaseModel):
     model_config = ConfigDict(extra="forbid")
