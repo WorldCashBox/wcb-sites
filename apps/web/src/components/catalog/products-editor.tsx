@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { ApiError, apiFetch } from '@/lib/api'
 import { useActiveSite } from '@/components/ActiveSite'
 import { siteApiPath, siteAppPath } from '@/lib/site'
+import { catalogPhotos, isEvoboxImage, storefrontUrl } from '@/lib/storefront'
 import { Field, Panel, SelectField, StatusBanner } from '@/components/ui'
 import { OfficeCheckbox } from '@/components/OfficeCheckbox'
 import { Select } from '@/components/Select'
@@ -166,7 +167,7 @@ function normalizeProduct(payload: ProductPayload): ProductPayload {
 function productValidationMessage(payload: ProductPayload): string {
   if (!payload.id.trim()) return 'Введите код товара, чтобы сохранить карточку.'
   if (payload.storefront) {
-    if (!payload.image?.trim() && !payload.gallery?.length) return 'Выберите изображение в медиатеке.'
+    if (!isEvoboxImage(payload.image)) return 'Выберите фото товара или укажите путь на сайте от /images/.'
     if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(payload.id)) return 'Используйте латинские буквы нижнего регистра, цифры и дефис.'
     if (!payload.storefront.evobox.shortDescription.trim()) return 'Заполните краткое описание.'
   }
@@ -236,15 +237,16 @@ function ProductImage({
   name: string
   small?: boolean
 }) {
+  const [failed, setFailed] = useState<string>()
   return (
     <span
       className={small ? styles.productImageSmall : styles.productImage}
       aria-hidden={!src}
     >
-      {src ? (
+      {src && failed !== src ? (
         // Media URLs are returned by the Sites API and may be signed.
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt={name} loading="lazy" />
+        <img src={src} alt={name} loading="lazy" onError={() => setFailed(src)} />
       ) : (
         <span>Нет фото</span>
       )}
@@ -253,13 +255,18 @@ function ProductImage({
 }
 
 export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: boolean }) {
-  const { siteKey } = useActiveSite()
+  const { siteKey, site } = useActiveSite()
   const router = useRouter()
   const searchParams = useSearchParams()
   const selectedParam = searchParams.get('id')
   const { register, unregister } = useEditorChrome()
 
   const [entries, setEntries] = useState<Entry[]>([])
+  const photoOptions = useMemo(() => {
+    if (siteKey !== 'evobox') return []
+    const titles = new Map(catalogPhotos(entries).map(photo => [photo.path, photo.title]))
+    return Array.from(titles, ([value, label]) => ({ value, label }))
+  }, [entries, siteKey])
   const [categories, setCategories] = useState<TaxonomyCategory[]>([])
   const [taxonomyRevisionId, setTaxonomyRevisionId] = useState<string | null>(null)
   const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>([])
@@ -798,11 +805,12 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
 
   useEffect(() => {
     setMediaAssets([])
+    if (siteKey === 'evobox') return
     void loadMediaAssets()
     return () => {
       mediaRequestRef.current += 1
     }
-  }, [loadMediaAssets])
+  }, [loadMediaAssets, siteKey])
 
   useEffect(() => {
     if (!latestRelease || !ACTIVE_RELEASE_STATUSES.has(latestRelease.status)) return
@@ -1169,6 +1177,10 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
 
   function imageFor(payload?: ProductPayload) {
     if (!payload) return undefined
+    if (siteKey === 'evobox') {
+      const path = payload.image || payload.images?.[0]
+      return isEvoboxImage(path) ? storefrontUrl(site.origins.production, path)?.href : undefined
+    }
     const ref = payload.gallery?.[0]
     if (ref) {
       const asset = mediaAssets.find((item) => item.id === ref.asset_id)
@@ -1951,8 +1963,6 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
               ) : null}
               {siteKey === 'evobox' && form.storefront && (
                 <>
-                  <Field label="Путь к фотографии на сайте" value={form.image ?? ''}
-                    onChange={image => changeForm(current => ({ ...current, image }))} />
                   <Field label="Краткое описание" multiline value={form.storefront.evobox.shortDescription}
                     onChange={shortDescription => updateEvo({ shortDescription })} />
                   <Field label="Пояснение к цене" value={form.storefront.evobox.priceNote ?? ''}
@@ -2023,7 +2033,19 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
                 </button>
               </fieldset>
 
-              <MediaPicker
+              {siteKey === 'evobox' ? (
+                <fieldset className={styles.features}>
+                  <legend>Главное фото</legend>
+                  <div className={styles.photoPreview}>
+                    <ProductImage src={imageFor(form)} name={form.name} />
+                    <SelectField label="Фото из каталога" value={form.image || ''}
+                      options={photoOptions}
+                      onChange={image => changeForm(current => ({ ...current, image }))} />
+                  </div>
+                  <Field label="Путь к фотографии на сайте" value={form.image ?? ''}
+                    onChange={image => changeForm(current => ({ ...current, image }))} />
+                </fieldset>
+              ) : <MediaPicker
                 label="Главное фото"
                 value={form.gallery?.[0] || null}
                 assets={mediaAssets}
@@ -2046,7 +2068,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
                       : [],
                   }))
                 }
-              />
+              />}
 
               {entry ? (
                 <details className="sites-support">

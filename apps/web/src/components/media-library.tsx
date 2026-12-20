@@ -1,9 +1,11 @@
 'use client'
 
 import { ChangeEvent, useEffect, useState } from 'react'
+import Link from 'next/link'
 import { ApiError, apiFetch } from '@/lib/api'
 import { useActiveSite } from '@/components/ActiveSite'
-import { siteApiPath } from '@/lib/site'
+import { siteApiPath, siteAppPath } from '@/lib/site'
+import { catalogPhotos, storefrontUrl, type PhotoProduct } from '@/lib/storefront'
 import { ActionRow, Panel, StatusBanner } from '@/components/ui'
 
 type Variant = {
@@ -36,6 +38,52 @@ async function sha256(file: File): Promise<string> {
   return Array.from(new Uint8Array(digest))
     .map((byte) => byte.toString(16).padStart(2, '0'))
     .join('')
+}
+
+function ProductPhotos({ filter }: { filter: string }) {
+  const { siteKey, site } = useActiveSite()
+  const [photos, setPhotos] = useState<ReturnType<typeof catalogPhotos>>()
+  const [error, setError] = useState(false)
+  useEffect(() => {
+    let active = true
+    apiFetch<{ current_revision: { payload: PhotoProduct } | null }[]>(siteApiPath(siteKey, '/products'))
+      .then(rows => { if (active) setPhotos(catalogPhotos(rows)) })
+      .catch(() => { if (active) setError(true) })
+    return () => { active = false }
+  }, [siteKey])
+
+  if (error || !site.origins.production) {
+    return <StatusBanner tone="error">Не удалось загрузить фотографии каталога.</StatusBanner>
+  }
+  if (!photos) return <p className="sites-meta">Загрузка фотографий…</p>
+  const query = filter.trim().toLowerCase()
+  const visible = photos.filter(photo => (photo.title + ' ' + photo.path).toLowerCase().includes(query))
+  return (
+    <>
+      <h3>Фото товаров · {visible.length}</h3>
+      {visible.length === 0 && <p className="sites-meta">Нет подходящих фотографий.</p>}
+      <ul className="sites-media-grid">
+        {visible.map(photo => {
+          const url = storefrontUrl(site.origins.production, photo.path)?.href
+          return (
+            <li key={photo.productId + photo.path} className="sites-media-card">
+              <a href={url} target="_blank" rel="noreferrer">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img className="sites-media-card__img" style={{ objectFit: 'contain', background: 'white' }}
+                  src={url} alt={photo.title} loading="lazy" />
+              </a>
+              <div className="sites-media-card__body">
+                <strong>{photo.title}</strong>
+                <Link href={siteAppPath(siteKey, '/products?id=' + encodeURIComponent(photo.productId))}>
+                  Открыть товар
+                </Link>
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+    </>
+  )
 }
 
 export function MediaLibrary() {
@@ -113,7 +161,9 @@ export function MediaLibrary() {
   return (
     <Panel
       title="Библиотека изображений"
-      lead="Загруженные файлы доступны в формах товаров, акций и главной."
+      lead={siteKey === 'evobox'
+        ? 'Фото товаров хранятся на сайте. Выбрать главное фото можно в карточке товара.'
+        : 'Загруженные файлы доступны в формах товаров, акций и главной.'}
       headingId="media-library-heading"
     >
       {message ? <StatusBanner tone={tone}>{message}</StatusBanner> : null}
@@ -136,8 +186,14 @@ export function MediaLibrary() {
         </label>
       </div>
 
+      {siteKey === 'evobox' && (
+        <>
+          <ProductPhotos filter={filter} />
+          <h3>Загруженные файлы · {filtered.length}</h3>
+        </>
+      )}
       {filtered.length === 0 ? (
-        <StatusBanner tone="info">Пока нет изображений.</StatusBanner>
+        <StatusBanner tone="info">{filter ? 'Нет подходящих файлов.' : 'Пока нет загруженных файлов.'}</StatusBanner>
       ) : (
         <ul className="sites-media-grid">
           {filtered.map((asset) => {

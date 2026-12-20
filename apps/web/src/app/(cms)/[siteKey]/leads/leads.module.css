@@ -1,0 +1,75 @@
+.card {
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--ink);
+  container-type: inline-size;
+}
+
+.header, .body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 13rem;
+  gap: 1.25rem;
+  align-items: start;
+  padding: 1.25rem;
+}
+
+.header h2 {
+  margin: 0.3rem 0;
+  font-size: 1.25rem;
+  line-height: 1.3;
+}
+
+.card a {
+  color: var(--ok);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+}
+
+.card a:hover { text-decoration-color: currentColor; }
+.source { font-size: 0.875rem; color: var(--muted); }
+.body { border-top: 1px solid var(--border); }
+
+.message {
+  margin: 0.55rem 0 0;
+  padding: 0.8rem 1rem;
+  font-size: 1rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  background: var(--surface-muted);
+  border-left: 3px solid var(--brand-500);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+.empty { color: var(--muted); margin: 0.55rem 0 0; }
+.contact { display: grid; justify-items: start; gap: 0.3rem; }
+.contact a { font-variant-numeric: tabular-nums; font-size: 0.9375rem; }
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  border-top: 1px solid var(--border);
+  padding: 0.8rem 1.25rem;
+  font-size: 0.8125rem;
+  color: var(--ok);
+}
+
+.footer span::before {
+  content: '';
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  margin-right: 0.45rem;
+  background: currentColor;
+  vertical-align: 0.08em;
+}
+.failed { color: var(--danger); }
+
+@container (max-width: 38rem) {
+  .header, .body { grid-template-columns: minmax(0, 1fr); gap: 1rem; padding: 1rem; }
+  .footer { padding: 0.8rem 1rem; }
+}
