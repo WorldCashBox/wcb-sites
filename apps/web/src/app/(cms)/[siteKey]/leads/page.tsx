@@ -1,6 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
+import { leadTitle, shortDate, states, type Lead, type InboxPage } from '@/lib/inbox'
 import { useActiveSite } from '@/components/ActiveSite'
 import { SelectField, StatusBanner } from '@/components/ui'
 import { apiFetch } from '@/lib/api'
@@ -8,33 +10,11 @@ import { siteApiPath } from '@/lib/site'
 import { storefrontUrl } from '@/lib/storefront'
 import styles from './leads.module.css'
 
-const forms = {
-  consultation: 'Консультация', request: 'Заявка', callback: 'Обратный звонок',
-  product: 'Заявка на товар', equipment: 'Подбор оборудования',
-}
-
 const sourceNames: Record<string, string> = {
   '/': 'Главная', '/services': 'Услуги', '/catalog': 'Каталог',
   '/services/ts-piot': 'Подключение и настройка ТС ПИоТ',
   '/contacts': 'Контакты', '/offers': 'Акции',
 }
-
-const states = [
-  { value: 'new', label: 'Новая' }, { value: 'working', label: 'В работе' },
-  { value: 'done', label: 'Обработана' }, { value: 'spam', label: 'Спам' },
-]
-type Lead = {
-  id: string
-  status: string
-  created_at: string
-  payload: {
-    name: string; city: string; phone: string; email?: string; comment?: string
-    formType: keyof typeof forms
-    productName?: string; productSlug?: string; serviceTopic?: string; sourcePage?: string
-    emailOk?: boolean; crmOk?: boolean; conversationId?: string
-  }
-}
-type Page = { items: Lead[]; more: boolean }
 
 function LeadCard({ row, saving, onChange }: {
   row: Lead
@@ -46,7 +26,6 @@ function LeadCard({ row, saving, onChange }: {
   const source = storefrontUrl(site.origins.production, p.sourcePage)
   const path = source?.pathname.replace(/\/$/, '') || '/'
   const pageName = siteKey === 'evobox' && source ? sourceNames[path] : undefined
-  const subject = [p.productName || p.productSlug, p.serviceTopic].filter(Boolean).join(' · ')
   const phone = p.phone.replace(/[^\d+]/g, '')
   return (
     <article className={styles.card}>
@@ -55,7 +34,7 @@ function LeadCard({ row, saving, onChange }: {
           <time className="sites-meta" dateTime={row.created_at}>
             {new Date(row.created_at).toLocaleString('ru-RU', { dateStyle: 'long', timeStyle: 'short' })}
           </time>
-          <h2>{forms[p.formType] || 'Заявка'}{subject && ' · ' + subject}</h2>
+          <h2>{leadTitle(p)}</h2>
           {p.sourcePage && (
             <div className={styles.source}>
               Со страницы{' '}
@@ -108,8 +87,15 @@ export default function LeadsPage() {
 }
 
 function Inbox({ path }: { path: string }) {
+  const id = useSearchParams().get('id')
+  const [expanded, setExpanded] = useState<string | null>(id)
+  const [compact, setCompact] = useState<boolean>()
   const [offset, setOffset] = useState(0)
-  const [page, setPage] = useState<Page>()
+  const [page, setPage] = useState<InboxPage>()
+  const list = compact ?? (page?.items.length || 0) > 5
+  const rows = page?.items || []
+  const selected = rows.find(row => row.id === id)
+  const ordered = selected && offset === 0 ? [selected, ...rows.filter(row => row !== selected)] : rows
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [version, refresh] = useState(0)
@@ -118,7 +104,7 @@ function Inbox({ path }: { path: string }) {
     let active = true
     setPage(undefined)
     setError('')
-    apiFetch<Page>(path + '?offset=' + offset, { cache: 'no-store' })
+    apiFetch<InboxPage>(path + '?offset=' + offset, { cache: 'no-store' })
       .then(data => { if (active) setPage(data) })
       .catch(() => { if (active) setError('Не удалось получить заявки. Проверьте доступ администратора.') })
     return () => { active = false }
@@ -140,7 +126,10 @@ function Inbox({ path }: { path: string }) {
   }
 
   return <div style={{ display: 'grid', gap: 16, overflowWrap: 'anywhere' }}>
-    <div>
+    <div className="sites-actions">
+      {rows.length > 1 && <button className="btn" onClick={() => setCompact(!list)}>
+        {list ? 'Показать карточки' : 'Компактный список'}
+      </button>}
       <button className="btn btn-ghost" disabled={saving} onClick={() => refresh(v => v + 1)}>Обновить</button>
       {offset > 0 && <button className="btn btn-ghost" disabled={saving} onClick={() => setOffset(offset - 50)}>Назад</button>}
       {page?.more && <button className="btn btn-ghost" disabled={saving} onClick={() => setOffset(offset + 50)}>Далее</button>}
@@ -148,8 +137,24 @@ function Inbox({ path }: { path: string }) {
     {error && <StatusBanner tone="error">{error}</StatusBanner>}
     {!page && !error && <p>Загрузка заявок…</p>}
     {page?.items.length === 0 && <p>Заявок пока нет.</p>}
-    {page?.items.map(row => (
-      <LeadCard key={row.id} row={row} saving={saving} onChange={status => void change(row, status)} />
-    ))}
+    {id && page && !selected && !offset && <p className="sites-meta">Выбранной заявки нет на первой странице.</p>}
+    {ordered.map(row => {
+      const card = <LeadCard key={row.id} row={row} saving={saving} onChange={status => void change(row, status)} />
+      if (!list) return card
+      const open = expanded === row.id
+      return <div key={row.id} className={styles.item}>
+        <button className={styles.summary} aria-expanded={open}
+          onClick={() => setExpanded(open ? null : row.id)}>
+          <span>
+            <strong>{leadTitle(row.payload)}</strong>
+            <small>{[row.payload.name, row.payload.city, row.payload.comment].filter(Boolean).join(' · ')}</small>
+          </span>
+          <time dateTime={row.created_at}>{shortDate(row.created_at)}</time>
+          <b>{states.find(state => state.value === row.status)?.label}</b>
+          <span aria-hidden="true">{open ? '−' : '+'}</span>
+        </button>
+        {open && card}
+      </div>
+    })}
   </div>
 }

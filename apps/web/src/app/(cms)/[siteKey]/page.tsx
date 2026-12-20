@@ -11,6 +11,7 @@ import {
 } from '@/lib/releases'
 import { useActiveSite } from '@/components/ActiveSite'
 import { HubIntegrationPanel } from '@/components/HubIntegrationPanel'
+import { EvoboxOverview } from './EvoboxOverview'
 import { siteApiPath, siteAppPath } from '@/lib/site'
 
 type OverviewState = {
@@ -33,6 +34,11 @@ async function optionalDeployment(siteKey: string, path: string) {
 }
 
 export default function OverviewPage() {
+  const { siteKey } = useActiveSite()
+  return siteKey === 'evobox' ? <EvoboxOverview /> : <ContentOverview key={siteKey} />
+}
+
+function ContentOverview() {
   const { siteKey, site } = useActiveSite()
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [message, setMessage] = useState('')
@@ -53,13 +59,9 @@ export default function OverviewPage() {
           apiFetch<unknown[]>(siteApiPath(siteKey, '/products')),
           apiFetch<unknown[]>(siteApiPath(siteKey, '/promotions')),
           apiFetch<unknown[]>(siteApiPath(siteKey, '/articles')),
-          siteKey === 'evobox'
-            ? Promise.resolve(null)
-            : optionalDeployment(siteKey, '/deployment'),
+          optionalDeployment(siteKey, '/deployment'),
           optionalDeployment(siteKey, '/catalog/deployment'),
-          siteKey === 'evobox'
-            ? Promise.resolve(null)
-            : optionalDeployment(siteKey, '/blog/deployment'),
+          optionalDeployment(siteKey, '/blog/deployment'),
         ])
         setData({
           products: products.length,

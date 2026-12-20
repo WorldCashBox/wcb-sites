@@ -12,6 +12,7 @@ import {
 import {
   IconArticles,
   IconCatalog,
+  IconChat,
   IconCategories,
   IconHome,
   IconIntegrations,
@@ -78,7 +79,7 @@ const NAV: NavDef[] = [
     id: 'conversations',
     suffix: '/conversations',
     label: 'Чат-бот',
-    icon: IconArticles,
+    icon: IconChat,
     match: (path) => path === '/conversations',
   },
   {
@@ -334,7 +335,7 @@ export function SitesShell({
       topbarEnd={<TopbarAccount />}
       linkComponent={SoftLink}
     >
-      {meta.lead ? <p className="page-lead">{meta.lead}</p> : null}
+      {meta.lead && !(siteKey === 'evobox' && within === '/') ? <p className="page-lead">{meta.lead}</p> : null}
       {children}
     </AppShell>
   )

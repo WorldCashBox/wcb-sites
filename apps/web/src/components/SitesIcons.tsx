@@ -11,6 +11,15 @@ function stroke(props: IconProps) {
   }
 }
 
+export function IconChat(props: IconProps = {}) {
+  return (
+    <svg {...stroke(props)} stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" strokeLinecap="round">
+      <path d="M7 4h10a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4h-6l-6 3v-3.5A4 4 0 0 1 3 14V8a4 4 0 0 1 4-4Z" />
+      <path d="M8 9h8m-8 4h5" />
+    </svg>
+  )
+}
+
 export function IconSettings(props: IconProps = {}) {
   return (
     <svg {...stroke(props)}>
