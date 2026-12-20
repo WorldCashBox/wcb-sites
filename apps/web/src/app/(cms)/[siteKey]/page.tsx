@@ -22,6 +22,16 @@ type OverviewState = {
   blogSync: string | null
 }
 
+async function optionalDeployment(siteKey: string, path: string) {
+  try {
+    return await apiFetch<DeploymentState>(siteApiPath(siteKey, path))
+  } catch (error) {
+    const err = error as Error & { status?: number }
+    if (err.status === 404) return null
+    throw error
+  }
+}
+
 export default function OverviewPage() {
   const { siteKey, site } = useActiveSite()
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -43,19 +53,21 @@ export default function OverviewPage() {
           apiFetch<unknown[]>(siteApiPath(siteKey, '/products')),
           apiFetch<unknown[]>(siteApiPath(siteKey, '/promotions')),
           apiFetch<unknown[]>(siteApiPath(siteKey, '/articles')),
-          apiFetch<DeploymentState>(siteApiPath(siteKey, '/deployment')),
-          apiFetch<DeploymentState>(
-            siteApiPath(siteKey, '/catalog/deployment'),
-          ),
-          apiFetch<DeploymentState>(siteApiPath(siteKey, '/blog/deployment')),
+          siteKey === 'evobox'
+            ? Promise.resolve(null)
+            : optionalDeployment(siteKey, '/deployment'),
+          optionalDeployment(siteKey, '/catalog/deployment'),
+          siteKey === 'evobox'
+            ? Promise.resolve(null)
+            : optionalDeployment(siteKey, '/blog/deployment'),
         ])
         setData({
           products: products.length,
           promotions: promotions.length,
           articles: articles.length,
-          contentSync: contentDeploy.sync_state,
-          catalogSync: catalogDeploy.sync_state,
-          blogSync: blogDeploy.sync_state,
+          contentSync: contentDeploy?.sync_state ?? null,
+          catalogSync: catalogDeploy?.sync_state ?? null,
+          blogSync: blogDeploy?.sync_state ?? null,
         })
         setState('ready')
       } catch (error) {
