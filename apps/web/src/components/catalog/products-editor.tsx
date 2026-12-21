@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ApiError, apiFetch } from '@/lib/api'
+import { CatalogProgress } from '@/components/CatalogProgress'
 import { useActiveSite } from '@/components/ActiveSite'
 import { siteApiPath, siteAppPath } from '@/lib/site'
 import { catalogPhotos, isEvoboxImage, storefrontUrl } from '@/lib/storefront'
@@ -1267,7 +1268,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
     : releaseCheckError
       ? 'Не удалось проверить публикацию'
       : releaseIsActive
-        ? 'Публикация отправлена…'
+        ? <CatalogProgress />
         : latestRelease?.status === 'failed'
           ? 'Последняя публикация завершилась с ошибкой'
           : latestRelease?.status === 'unknown'
@@ -1539,7 +1540,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
               disabled={busy || publishing}
             >
               {publishing
-                ? 'Публикация…'
+                ? <CatalogProgress />
                 : latestRelease?.status === 'failed' || latestRelease?.status === 'unknown'
                   ? 'Опубликовать снова'
                   : latestRelease

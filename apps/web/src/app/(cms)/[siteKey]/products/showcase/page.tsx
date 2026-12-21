@@ -1,10 +1,12 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import { CatalogProgress } from '@/components/CatalogProgress'
 import { useActiveSite } from '@/components/ActiveSite'
 import { apiFetch } from '@/lib/api'
 import { siteApiPath } from '@/lib/site'
 import { publishConfirmMessage, publishStream } from '@/lib/publish'
+import { RELEASE_POLL_MS, type DeploymentState } from '@/lib/releases'
 import type { Showcase, TaxonomyPayload } from '@/lib/slug'
 import type { MediaAsset, MediaRef } from '@/components/media-picker'
 import styles from './showcase.module.css'
@@ -29,7 +31,9 @@ export default function ShowcasePage() {
   const [assets, setAssets] = useState<MediaAsset[]>([])
   const [scope, setScope] = useState('')
   const [query, setQuery] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [publishing, setPublishing] = useState(false)
+  const busy = saving || publishing
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [limit, setLimit] = useState(20)
@@ -91,7 +95,7 @@ export default function ShowcasePage() {
     const updated = scope
       ? { ...showcase, categories: { ...showcase.categories, [scope]: ordered } }
       : { ...showcase, home: ordered }
-    setBusy(true)
+    setSaving(true)
     setError('')
     setNotice('')
     try {
@@ -107,7 +111,7 @@ export default function ShowcasePage() {
       setError((e as {status?: number}).status === 409
         ? 'Каталог изменился. Обновите страницу перед следующей правкой.'
         : 'Не удалось сохранить витрину. Попробуйте ещё раз.')
-    } finally { setBusy(false) }
+    } finally { setSaving(false) }
   }
 
   function move(from: number, to: number) {
@@ -119,14 +123,32 @@ export default function ShowcasePage() {
 
   async function publish() {
     if (busy || !window.confirm(publishConfirmMessage('catalog'))) return
-    setBusy(true)
+    setPublishing(true)
     setNotice('')
     setError('')
     try {
-      await publishStream(siteKey, 'catalog')
-      setNotice('Релиз создан. После доставки его нужно выбрать для сайта.')
-    } catch { setError('Не удалось опубликовать каталог. Проверьте раздел «Релизы».') }
-    finally { setBusy(false) }
+      const release = await publishStream(siteKey, 'catalog')
+      // A queued release is not yet a confirmation from the public site.
+      for (let attempt = 0; attempt < 15; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, RELEASE_POLL_MS))
+        const state = await apiFetch<DeploymentState>(path('/catalog/deployment'))
+        if (state.observed?.release_id === release.id) {
+          setNotice('Каталог опубликован. Сайт обновился автоматически.')
+          return
+        }
+        if (state.desired?.id !== release.id) break
+        if (state.desired.status === 'failed') {
+          setNotice('Не удалось опубликовать каталог. Черновик сохранён. Повторите публикацию.')
+          return
+        }
+        if (state.desired.status === 'unknown') break
+      }
+      setNotice('Сайт пока не подтвердил обновление. Проверьте статус в разделе «Публикация».')
+    } catch (e) {
+      setNotice((e as {status?: number}).status === 403
+        ? 'Для публикации нужны права менеджера или администратора.'
+        : 'Не удалось подтвердить обновление. Проверьте статус в разделе «Публикация».')
+    } finally { setPublishing(false) }
   }
 
   function photo(p: Product) {
@@ -146,8 +168,8 @@ export default function ShowcasePage() {
           {revision.payload.categories.filter(c => c.id !== 'video').map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
         </optgroup>
       </select>
-      <span role="status">{busy ? 'Подождите…' : notice}</span>
-      <button className="btn btn-primary" disabled={busy || !!error} onClick={publish}>Опубликовать каталог</button>
+      <span role="status">{publishing ? <CatalogProgress /> : saving ? 'Сохраняем…' : notice}</span>
+      <button className="btn btn-primary" disabled={busy || !!error} aria-busy={publishing} onClick={publish}>Опубликовать каталог</button>
     </header>
     {error && <p role="alert">{error}</p>}
     <div className={styles.layout}>

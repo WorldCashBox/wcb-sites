@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { ApiError, apiFetch } from '@/lib/api'
+import { CatalogProgress } from '@/components/CatalogProgress'
 import { useActiveSite } from '@/components/ActiveSite'
 import { siteApiPath } from '@/lib/site'
 import { Field, Panel, StatusBanner } from '@/components/ui'
@@ -990,10 +991,10 @@ export function TaxonomyEditor() {
         </div>
         <div className={productStyles.publishControls}>
           <span className={productStyles.publishStatus} data-state={releaseError ? 'error' : needsPublish ? 'changed' : 'current'} role="status">
-            {releaseLoading ? 'Проверяем публикацию…' : releaseError ? 'Не удалось проверить публикацию' : releaseActive ? 'Публикация отправлена…' : latestRelease?.status === 'failed' ? 'Последняя публикация завершилась с ошибкой' : !latestRelease ? 'Каталог ещё не публиковали' : needsPublish ? 'Есть изменения к публикации' : 'Нет новых изменений к публикации'}
+            {releaseLoading ? 'Проверяем публикацию…' : releaseError ? 'Не удалось проверить публикацию' : releaseActive ? <CatalogProgress /> : latestRelease?.status === 'failed' ? 'Последняя публикация завершилась с ошибкой' : !latestRelease ? 'Каталог ещё не публиковали' : needsPublish ? 'Есть изменения к публикации' : 'Нет новых изменений к публикации'}
           </span>
           {releaseError ? <button type="button" className="btn btn-ghost" onClick={() => void checkRelease()}>Проверить снова</button> : null}
-          {needsPublish && !releaseLoading && !releaseError && !releaseActive ? <button type="button" className="btn btn-primary" disabled={busy || publishing} onClick={() => void publishCatalog()}>{publishing ? 'Публикация…' : 'Опубликовать изменения'}</button> : null}
+          {needsPublish && !releaseLoading && !releaseError && !releaseActive ? <button type="button" className="btn btn-primary" disabled={busy || publishing} onClick={() => void publishCatalog()}>{publishing ? <CatalogProgress /> : 'Опубликовать изменения'}</button> : null}
         </div>
       </div>
         <form

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { ActionRow, Panel, StatusBanner } from '@/components/ui'
 import { ApiError, apiFetch } from '@/lib/api'
+import { CatalogProgress } from '@/components/CatalogProgress'
 import { useActiveSite } from '@/components/ActiveSite'
 import { siteApiPath, siteAppPath } from '@/lib/site'
 import {
@@ -220,6 +221,8 @@ export function PublishPanel({ catalogOnly = false }: { catalogOnly?: boolean })
     }
   }
 
+  const catalogPublishing = busy === 'catalog' || catalogReleases.some(row => ACTIVE_RELEASE_STATUSES.has(row.status))
+
   async function publishCatalog() {
     if (busy) return
     if (!window.confirm(publishConfirmMessage('catalog'))) {
@@ -229,7 +232,7 @@ export function PublishPanel({ catalogOnly = false }: { catalogOnly?: boolean })
     setActionError('')
     try {
       await publishCatalogStream(siteKey)
-      setMessage('Каталог поставлен в очередь на публикацию.')
+      setMessage('')
       await refresh(true)
     } catch (error) {
       setActionError(formatError(error))
@@ -440,7 +443,7 @@ export function PublishPanel({ catalogOnly = false }: { catalogOnly?: boolean })
 
           <Panel
             title="Каталог"
-            lead="Товары и категории. После успешной доставки релиз автоматически становится текущей публичной версией; CMS_CATALOG_PUBLIC_RELEASE_ID остаётся резервным pin для совместимости."
+            lead="Публикация обновит на сайте все сохранённые изменения каталога."
             headingId="publish-catalog"
           >
             {catalogDeploy && (
@@ -452,11 +455,12 @@ export function PublishPanel({ catalogOnly = false }: { catalogOnly?: boolean })
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={busy !== null}
+                disabled={busy !== null || catalogPublishing}
+                aria-busy={catalogPublishing}
                 onClick={() => void publishCatalog()}
               >
-                {busy === 'catalog'
-                  ? 'Публикация…'
+                {catalogPublishing
+                  ? <CatalogProgress />
                   : 'Опубликовать каталог'}
               </button>
               <Link

@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ActionRow, Panel, StatusBanner } from '@/components/ui'
 import { ApiError, apiFetch } from '@/lib/api'
+import { CatalogProgress } from '@/components/CatalogProgress'
 import { useActiveSite } from '@/components/ActiveSite'
+import { publishConfirmMessage } from '@/lib/publish'
 import { siteApiPath } from '@/lib/site'
 import {
   ACTIVE_RELEASE_STATUSES,
@@ -23,7 +25,7 @@ function formatError(error: unknown): string {
   if (err.status === 403) {
     return (
       err.body?.error?.message ||
-      'Недостаточно прав (нужна роль publish/admin).'
+      'Для публикации нужны права менеджера или администратора.'
     )
   }
   return err.body?.error?.message || err.message || 'Ошибка запроса'
@@ -83,8 +85,10 @@ export function CatalogReleasePanel() {
     }
   }, [releases, refresh])
 
+  const publishing = busy === 'publish' || releases.some(row => ACTIVE_RELEASE_STATUSES.has(row.status))
+
   async function publish() {
-    if (busy) return
+    if (busy || !window.confirm(publishConfirmMessage('catalog'))) return
     setBusy('publish')
     setActionError('')
     try {
@@ -95,9 +99,7 @@ export function CatalogReleasePanel() {
         }),
       })
       await refresh(true)
-      setMessage(
-        'Catalog release поставлен в очередь. Публичный сайт сменится после обновления pin (CMS_CATALOG_PUBLIC_RELEASE_ID).',
-      )
+      setMessage('')
     } catch (error) {
       setActionError(formatError(error))
     } finally {
@@ -146,8 +148,8 @@ export function CatalogReleasePanel() {
 
   return (
     <Panel
-      title="Catalog release"
-      lead="Доставляет snapshot каталога на сайт. Публичные страницы читают закреплённый release id (pin на сервере сайта), а не последний delivered автоматически."
+      title="История публикаций каталога"
+      lead="Здесь можно проверить публикацию, повторить отправку или вернуть предыдущую версию каталога."
       headingId="catalog-release-heading"
     >
       {loadState === 'loading' ? (
@@ -159,17 +161,18 @@ export function CatalogReleasePanel() {
       ) : null}
       {deployment ? (
         <StatusBanner tone={syncTone(deployment.sync_state)}>
-          {`Deployment: ${syncLabel(deployment.sync_state)}`}
+          {`Статус: ${syncLabel(deployment.sync_state)}`}
         </StatusBanner>
       ) : null}
       <ActionRow>
         <button
           type="button"
           className="btn btn-primary"
-          disabled={!!busy}
+          disabled={!!busy || publishing}
+          aria-busy={publishing}
           onClick={publish}
         >
-          Создать catalog release
+          {publishing ? <CatalogProgress /> : 'Опубликовать каталог'}
         </button>
       </ActionRow>
       <ul className="sites-list">
@@ -189,7 +192,7 @@ export function CatalogReleasePanel() {
                   disabled={!!busy}
                   onClick={() => retry(release.id)}
                 >
-                  Retry
+                  Повторить отправку
                 </button>
               )}
               {release.status === 'succeeded' && (
@@ -199,7 +202,7 @@ export function CatalogReleasePanel() {
                   disabled={!!busy}
                   onClick={() => rollback(release.id)}
                 >
-                  Rollback
+                  Вернуть эту версию
                 </button>
               )}
             </ActionRow>
