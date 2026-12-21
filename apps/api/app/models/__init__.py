@@ -155,6 +155,7 @@ class Entry(Base):
     archived_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    website_position: Mapped[int | None] = mapped_column(Integer, nullable=True)
     website_visible: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )

@@ -5,7 +5,7 @@ import { ApiError, apiFetch } from '@/lib/api'
 import { useActiveSite } from '@/components/ActiveSite'
 import { siteApiPath } from '@/lib/site'
 import { Field, Panel, StatusBanner } from '@/components/ui'
-import { slugify } from '@/lib/slug'
+import { slugify, type TaxonomyPayload } from '@/lib/slug'
 import { useEditorChrome } from '@/components/EditorChrome'
 import styles from './TaxonomyEditor.module.css'
 import productStyles from './ProductsEditor.module.css'
@@ -20,7 +20,6 @@ type Category = {
   order: number
   subcategories: Subcategory[]
 }
-type TaxonomyPayload = { categories: Category[] }
 type Revision = { id: string; number: number; payload: TaxonomyPayload }
 type Entry = {
   id: string
@@ -709,6 +708,14 @@ export function TaxonomyEditor() {
         }
       }
       const payload: TaxonomyPayload = { categories: normalized }
+      const showcase = entry?.current_revision?.payload.showcase
+      if (showcase) {
+        payload.showcase = {
+          home: showcase.home,
+          categories: Object.fromEntries(Object.entries(showcase.categories)
+            .filter(([id]) => normalized.some(category => category.id === id))),
+        }
+      }
       const revision = await apiFetch<Revision>(
         siteApiPath(siteKey, '/catalog/taxonomy/revisions'),
         {
@@ -885,9 +892,9 @@ export function TaxonomyEditor() {
 
   const releaseActive = !!latestRelease && ACTIVE_RELEASE_STATUSES.has(latestRelease.status)
   const currentProducts = products.filter((p) => p.website_visible && p.current_revision)
-    .map((p) => `${p.entry_key}:${p.current_revision!.id}`).sort()
+    .map((p) => `${p.entry_key}:${p.current_revision!.id}`)
   const releasedProducts = (latestRelease?.items || []).filter((item) => item.content_type === 'product')
-    .map((item) => `${item.entry_key}:${item.revision_id}`).sort()
+    .map((item) => `${item.entry_key}:${item.revision_id}`)
   const matchesRelease = !!entry?.current_revision && !!latestRelease?.items?.length &&
     latestRelease.items.some((item) => item.content_type === 'catalog.taxonomy' && item.revision_id === entry.current_revision?.id) &&
     currentProducts.length === releasedProducts.length && currentProducts.every((item, i) => item === releasedProducts[i])

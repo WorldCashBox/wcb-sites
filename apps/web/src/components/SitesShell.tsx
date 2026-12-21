@@ -97,6 +97,13 @@ const NAV: NavDef[] = [
     match: (path) => path === '/products',
   },
   {
+    id: 'showcase',
+    suffix: '/products/showcase',
+    label: 'Витрина',
+    icon: IconPromo,
+    match: (path) => path === '/products/showcase',
+  },
+  {
     id: 'categories',
     suffix: '/products/categories',
     label: 'Категории',
@@ -182,6 +189,11 @@ const TITLES: Array<{
     wide: true,
   },
   {
+    match: (path) => path === '/products/showcase',
+    title: 'Витрина',
+    wide: true,
+  },
+  {
     match: (path) => path === '/products/releases',
     title: 'Релизы',
     wide: true,
@@ -249,7 +261,7 @@ export function SitesShell({
   }
   const capabilities = siteCapabilities[siteKey]
   const sections = NAV.filter(
-    ({ id }) => id !== 'settings' && (!capabilities || capabilities.has(id)),
+    ({ id }) => id !== 'settings' && (id !== 'showcase' || siteKey === 'worldcashbox') && (!capabilities || capabilities.has(id)),
   )
 
   const nav: AppShellNavItem[] = [

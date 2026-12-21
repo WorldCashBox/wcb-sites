@@ -45,6 +45,45 @@
   "additionalProperties": false,
   "required": ["categories"],
   "properties": {
+    "showcase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "home",
+        "categories"
+      ],
+      "properties": {
+        "home": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "categories": {
+          "type": "object",
+          "maxProperties": 50,
+          "propertyNames": {
+            "pattern": "^[a-z0-9_]{1,64}$"
+          },
+          "additionalProperties": {
+            "type": "array",
+            "uniqueItems": true,
+            "maxItems": 30,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9._:-]+$"
+            }
+          }
+        }
+      }
+    },
     "categories": {
       "type": "array",
       "minItems": 1,

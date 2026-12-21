@@ -235,6 +235,11 @@ class ProductVisibilityChange(BaseModel):
     website_visible: bool
 
 
+class ProductOrderRequest(BaseModel):
+    expected_ids: list[uuid.UUID] = Field(min_length=1)
+    ordered_ids: list[uuid.UUID] = Field(min_length=1)
+
+
 class SetProductsVisibilityRequest(BaseModel):
     items: list[ProductVisibilityChange] = Field(min_length=1, max_length=10000)
 

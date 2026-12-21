@@ -64,6 +64,7 @@ from app.schemas import (
     BulkUpsertProductsOut,
     BulkUpsertProductsRequest,
     SetProductsVisibilityOut,
+    ProductOrderRequest,
     SetProductsVisibilityRequest,
     SbisSyncRequest,
     SiteOut,
@@ -841,6 +842,27 @@ def bulk_upsert_products(
             request_id=request_id,
         )
         return BulkUpsertProductsOut(**result)
+    except ServiceError as exc:
+        return _error_response(
+            status_code=exc.status_code, code=exc.code, message=exc.message,
+            request_id=request_id, details=exc.details,
+        )
+
+
+@router.post("/sites/{site_key}/products/order")
+def set_product_order(
+    site_key: str,
+    body: ProductOrderRequest,
+    principal: Principal = Depends(require_edit),
+    service: SitesService = Depends(sites_service),
+    request_id: str = Depends(request_id_dep),
+):
+    try:
+        return service.set_product_order(
+            org_id=principal.org_id, site_key=site_key, actor_sub=principal.sub,
+            expected_ids=body.expected_ids, ordered_ids=body.ordered_ids,
+            request_id=request_id,
+        )
     except ServiceError as exc:
         return _error_response(
             status_code=exc.status_code, code=exc.code, message=exc.message,

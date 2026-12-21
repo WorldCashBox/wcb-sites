@@ -68,3 +68,31 @@ changes are saved. Errors and incomplete required fields stop autosave.
 The publication control refers to the whole catalog stream, including selected
 products and taxonomy. Publishing creates a release; delivery and the public
 site pin remain separate operator-owned steps.
+
+## Product order
+
+Choose «Порядок на сайте» in the Products sort menu. Use arrows or enter a
+one-based position within the filtered results. Products outside the filter
+keep their slots. Hidden products retain their positions. Unranked entries
+follow ranked entries in entry-key order.
+
+POST /api/v1/sites/{site_key}/products/order takes expected_ids and ordered_ids
+as complete sequences of visible entry UUIDs. A stale sequence returns 409.
+The catalog snapshot stores this order after the taxonomy. Apply migration
+0016_product_position and deploy both Sites and the WorldCashBox renderer.
+The renderer now follows snapshot order even for previously pinned snapshots.
+New badges remain, but new products no longer jump to the front.
+
+## WorldCashBox showcase
+
+Deploy the updated catalog receiver and renderer before enabling the editor.
+Migration 0017_catalog_showcase extends the stored taxonomy schema for existing
+WorldCashBox installations. The optional showcase field contains home (up to
+8 unique product IDs) and categories (up to 30 unique IDs per category).
+Existing releases without showcase still work.
+
+The Витрина page saves each change as a taxonomy revision with optimistic
+concurrency. Publish the entire catalog and follow the usual delivery and
+pin process. Only visible products from the release are considered. Category
+pins apply within the matching category, home pins only on the homepage's
+all-products tab. Remaining cards follow release order. Variants share a slot.

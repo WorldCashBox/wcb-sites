@@ -1,0 +1,38 @@
+.root { color: var(--ink); }
+.root header, .actions, .result, .thumb, .photo { display: flex; align-items: center; gap: .6rem; }
+.root header { flex-wrap: wrap; margin-bottom: 1.5rem; }
+.root header span { flex: 1; font-size: .85rem; color: var(--muted); }
+.root select, .root input { padding: .8rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--surface); color: inherit; max-width: 100%; }
+.root select { font-weight: 600; min-width: min(100%, 16rem); }
+.root input { width: 100%; margin: 1rem 0 .4rem; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16rem, 27%); gap: 1.4rem; align-items: start; }
+.root h2 { font-size: 1.1rem; margin: 0; }
+.root p, .root small { color: var(--muted); font-size: .85rem; line-height: 1.5; }
+.root p[role=alert] { color: #b42318; }
+.grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .8rem; }
+.grid article, .layout aside { padding: 1rem; background: var(--surface); border-radius: 1rem; border: 1px solid var(--border); }
+.grid article { display: flex; flex-direction: column; gap: .5rem; overflow-wrap: anywhere; }
+.grid article[data-fixed=true] { cursor: grab; }
+.grid article[data-fixed=false] { border-style: dashed; }
+.tag { color: var(--muted); font-size: .8rem; }
+.grid article[data-fixed=true] .tag { color: var(--brand-500); font-weight: 600; }
+.photo, .thumb { justify-content: center; background: var(--surface-muted); border-radius: .6rem; height: 8rem; }
+.root img { width: 100%; height: 100%; object-fit: contain; }
+.actions { margin-top: auto; gap: .3rem; padding-top: .5rem; flex-wrap: wrap; }
+.actions button, .result { border: 0; background: var(--surface-muted); font: inherit; font-size: .85rem; color: inherit; padding: .55rem; border-radius: .5rem; }
+.actions button:last-child { margin-left: auto; }
+.root button:enabled { cursor: pointer; }
+.root button:disabled { opacity: .45; }
+.actions button:enabled:hover, .result:enabled:hover { background: var(--nav-hover); }
+.layout aside { position: sticky; top: 5rem; max-height: 78vh; overflow: auto; }
+.result { width: 100%; background: transparent; text-align: left; overflow-wrap: anywhere; }
+.result b { margin-left: auto; }
+.thumb { flex: none; width: 3rem; height: 3rem; text-align: center; }
+.result small { display: block; font-size: .75rem; }
+@media (max-width: 1150px) { .grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 800px) {
+  .layout { grid-template-columns: minmax(0,1fr); }
+  .layout aside { position: static; grid-row: 1; max-height: 16rem; }
+  .grid article { padding: .65rem; }
+  .photo { height: 6rem; }
+}

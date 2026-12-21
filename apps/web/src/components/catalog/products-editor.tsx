@@ -56,7 +56,7 @@ type Entry = {
   website_visible: boolean
   current_revision: Revision | null
 }
-type SortOrder = 'name' | 'price-asc' | 'price-desc'
+type SortOrder = 'website' | 'name' | 'price-asc' | 'price-desc'
 type ViewMode = 'table' | 'cards'
 type SbisImportStatus = {
   status: 'idle' | 'running' | 'done' | 'error'
@@ -132,11 +132,9 @@ function catalogMatchesRelease(
   const currentProducts = entries
     .filter((item) => item.website_visible && item.current_revision)
     .map((item) => `${item.entry_key}:${item.current_revision!.id}`)
-    .sort()
   const releasedProducts = release.items
     .filter((item) => item.content_type === 'product')
     .map((item) => `${item.entry_key}:${item.revision_id}`)
-    .sort()
 
   return (
     currentProducts.length === releasedProducts.length &&
@@ -368,6 +366,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
       ]
       return searchable.some((value) => value?.toLocaleLowerCase('ru').includes(query))
     })
+    if (sortOrder === 'website') return result
     return result.sort((a, b) => {
       const left = a.current_revision?.payload
       const right = b.current_revision?.payload
@@ -1206,6 +1205,43 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
     )
   }
 
+  async function moveProduct(from: number, to: number) {
+    if (busy || publishing || inlineSavingRef.current || from === to || !filtered[to]) return
+    const visible = entries.filter(item => item.website_visible)
+    // Keep products outside the current category/search in their original slots.
+    const subset = new Set(filtered.map(item => item.id))
+    const moved = [...filtered]
+    moved.splice(to, 0, ...moved.splice(from, 1))
+    let next = 0
+    const ordered = visible.map(item => subset.has(item.id) ? moved[next++] : item)
+    setBusy(true)
+    setMessage('')
+    try {
+      await apiFetch(siteApiPath(siteKey, '/products/order'), {
+        method: 'POST',
+        body: JSON.stringify({
+          expected_ids: visible.map(item => item.id),
+          ordered_ids: ordered.map(item => item.id),
+        }),
+      })
+      setEntries(current => {
+        const byId = new Map(current.map(item => [item.id, item]))
+        let index = 0
+        return current.map(item => subset.has(item.id) ? byId.get(moved[index++].id)! : item)
+      })
+      setCurrentPage(Math.floor(to / PAGE_SIZE))
+      setTone('success')
+      setMessage('Порядок сохранён для следующей публикации.')
+    } catch (error) {
+      setTone('error')
+      setMessage((error as { status?: number }).status === 409
+        ? 'Состав или порядок товаров изменился. Обновите страницу и повторите перемещение.'
+        : 'Не удалось сохранить порядок товаров. Повторите попытку.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const currentIndex = entry ? filtered.findIndex((item) => item.id === entry.id) : -1
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const visiblePage = Math.min(currentPage, pageCount - 1)
@@ -1328,7 +1364,10 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
         />
         <Select
           value={visibilityFilter}
-          onChange={(value) => setVisibilityFilter(value as 'all' | 'visible' | 'hidden')}
+          onChange={(value) => {
+            if (sortOrder === 'website' && value !== 'visible') setSortOrder('name')
+            setVisibilityFilter(value as 'all' | 'visible' | 'hidden')
+          }}
           options={[
             { value: 'all', label: 'Все товары' },
             { value: 'visible', label: 'На сайте' },
@@ -1339,8 +1378,15 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
         />
         <Select
           value={sortOrder}
-          onChange={(value) => setSortOrder(value as SortOrder)}
+          onChange={(value) => {
+            if (value === 'website') {
+              setVisibilityFilter('visible')
+              setViewMode('table')
+            }
+            setSortOrder(value as SortOrder)
+          }}
           options={[
+            { value: 'website', label: 'Порядок на сайте' },
             { value: 'name', label: 'По названию' },
             { value: 'price-asc', label: 'Сначала дешевле' },
             { value: 'price-desc', label: 'Сначала дороже' },
@@ -1348,7 +1394,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
           aria-label="Сортировка товаров"
           className={styles.sortSelect}
         />
-        {!visibilityOnly ? <div className={styles.viewToggle} role="group" aria-label="Вид каталога">
+        {!visibilityOnly && sortOrder !== 'website' ? <div className={styles.viewToggle} role="group" aria-label="Вид каталога">
           <button
             type="button"
             className={viewMode === 'table' ? styles.viewActive : ''}
@@ -1504,6 +1550,9 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
         </div>
       </div>
 
+      {sortOrder === 'website' && (
+        <p>Меняйте позицию стрелками или введите номер и нажмите Enter. Позиции считаются в текущем списке. Изменения сохраняются автоматически.</p>
+      )}
       {publishError ? <StatusBanner tone="error">{publishError}</StatusBanner> : null}
       {sbisImportStatus?.status === 'error' ? (
         <StatusBanner tone="error">
@@ -1589,7 +1638,8 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
               </tr>
             </thead>
             <tbody>
-              {visibleEntries.map((item) => {
+              {visibleEntries.map((item, offset) => {
+                const position = visiblePage * PAGE_SIZE + offset
                 const payload = item.current_revision?.payload
                 if (!payload) return null
                 return (
@@ -1624,6 +1674,29 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
                         <span>
                           <strong>{payload.name || 'Без названия'}</strong>
                           <small>{payload.id}</small>
+                          {sortOrder === 'website' && (
+                            <span className={styles.orderControls} onClick={event => event.stopPropagation()}>
+                              <button type="button" aria-label={'Поднять ' + payload.name}
+                                disabled={busy || publishing || !!inlineSavingId || position === 0}
+                                onClick={() => void moveProduct(position, position - 1)}>↑</button>
+                              <input key={position} type="number" min={1} max={filtered.length}
+                                aria-label={'Позиция в списке для ' + payload.name}
+                                disabled={busy || publishing || !!inlineSavingId}
+                                defaultValue={position + 1}
+                                onKeyDown={event => {
+                                  if (event.key === 'Escape') event.currentTarget.value = String(position + 1)
+                                  if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur()
+                                }}
+                                onBlur={event => {
+                                  const target = event.currentTarget.valueAsNumber - 1
+                                  event.currentTarget.value = String(position + 1)
+                                  if (Number.isInteger(target)) void moveProduct(position, target)
+                                }} />
+                              <button type="button" aria-label={'Опустить ' + payload.name}
+                                disabled={busy || publishing || !!inlineSavingId || position === filtered.length - 1}
+                                onClick={() => void moveProduct(position, position + 1)}>↓</button>
+                            </span>
+                          )}
                           {payload.description ? (
                             <small className={styles.descriptionPreview}>
                               {payload.description}

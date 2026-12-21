@@ -1003,3 +1003,26 @@ html[data-theme='dark'] .addFeature {
 }
 
 .table .visibilityRow { cursor: default; }
+
+.productIdentity .orderControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-top: 0.35rem;
+}
+
+.orderControls button,
+.orderControls input {
+  height: 2rem;
+  width: 2rem;
+  border: 1px solid var(--border);
+  border-radius: 0.45rem;
+  color: var(--ink);
+  background: var(--surface);
+  text-align: center;
+}
+
+.orderControls button:enabled { cursor: pointer; }
+.orderControls button:enabled:hover { background: var(--nav-hover); }
+.orderControls button:disabled { opacity: 0.4; }
+.orderControls input { width: 4rem; }

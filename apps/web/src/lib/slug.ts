@@ -54,7 +54,8 @@ export type TaxonomyCategory = {
   subcategories: Array<{ id: string; name: string; order: number }>
 }
 
-export type TaxonomyPayload = { categories: TaxonomyCategory[] }
+export type Showcase = { home: string[]; categories: Record<string, string[]> }
+export type TaxonomyPayload = { categories: TaxonomyCategory[]; showcase?: Showcase }
 
 export function categoryNameMap(
   categories: TaxonomyCategory[],

@@ -435,3 +435,52 @@ def test_office_editor_token_is_limited_to_catalog_operations(client):
     assert _product(client, reader, "office-test-2", "onlainkassy").status_code == 403
     foreign = auth_header(make_token(org_id="other", modules=["products"], token_type="catalog-editor"))
     assert client.get(path + "/products", headers=foreign).status_code == 403
+
+
+def test_manual_product_order(client):
+    headers = auth_header(make_token(role="admin"))
+    base = "/api/v1/sites/worldcashbox"
+    tax = {"categories": [{"id": "pos", "name": "POS", "icon": "x",
+                           "order": 0, "subcategories": []}]}
+    assert _taxonomy(client, headers, tax).status_code == 200
+    for key in ("a", "b", "c"):
+        assert _product(client, headers, key, "pos").status_code == 200
+    products = base + "/products"
+    rows = client.get(products, headers=headers).json()
+    items = [{"product_id": row["current_revision"]["payload"]["id"],
+              "expected_revision_id": row["current_revision"]["id"],
+              "expected_website_visible": False, "website_visible": True}
+             for row in rows[:2]]
+    assert client.post(products + "/visibility", headers=headers,
+                       json={"items": items}).status_code == 200
+    a, b, hidden = [row["id"] for row in rows]
+
+    def reorder(ids):
+        return client.post(products + "/order", headers=headers,
+                           json={"expected_ids": [a, b], "ordered_ids": ids})
+
+    assert reorder([a, a]).status_code == 422
+    assert reorder([a, hidden]).status_code == 422
+    assert reorder([b, a]).status_code == 200
+    assert reorder([a, b]).status_code == 409
+    assert [row["id"] for row in client.get(products, headers=headers).json()] == [b, a, hidden]
+    current = client.get(base + "/catalog/taxonomy", headers=headers).json()["current_revision"]
+    tax["showcase"] = {"home": ["a"], "categories": {"pos": ["b"]}}
+    saved = _taxonomy(client, headers, tax, base_revision_id=current["id"])
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["payload"] == tax
+    assert _taxonomy(client, headers, tax, base_revision_id=current["id"]).status_code == 409
+    tax["showcase"]["home"] = ["a", "a"]
+    assert _taxonomy(client, headers, tax, base_revision_id=saved.json()["id"]).status_code == 422
+    summary = client.get(products + "/taxonomy-summary", headers=headers).json()
+    assert [row["id"] for row in summary] == [b, a, hidden]
+    for visible in (False, True):
+        change = {**items[1], "expected_website_visible": not visible, "website_visible": visible}
+        assert client.post(products + "/visibility", headers=headers,
+                           json={"items": [change]}).status_code == 200
+    release = client.post(base + "/catalog/releases", headers=headers,
+                          json={"expected_observed_release_id": None})
+    assert release.status_code == 200, release.text
+    assert [item["entry_key"] for item in release.json()["items"]] == [
+        "catalog:taxonomy", "product:b", "product:a",
+    ]

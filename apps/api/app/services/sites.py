@@ -367,6 +367,18 @@ class SitesService:
                 "Payload failed schema validation",
                 details={"fields": schema_errors},
             )
+        # A showcase-only edit does not reassign any products. Avoid locking
+        # and loading thousands of unrelated revisions on every card move.
+        if (
+            taxonomy_head is not None and not product_changes
+            and payload.get("categories") == taxonomy_head.payload.get("categories")
+            and payload.get("showcase") != taxonomy_head.payload.get("showcase")
+        ):
+            return self._create_revision_for_resolved_entry(
+                org_id=org_id, site=site, content_type=taxonomy_type, entry=taxonomy_entry,
+                actor_sub=actor_sub, base_revision_id=base_revision_id, payload=payload,
+                request_id=request_id, label="catalog.taxonomy",
+            )
         taxonomy_pairs = self._taxonomy_category_pairs(payload)
 
         product_type = self.content_types.get(
@@ -624,10 +636,10 @@ class SitesService:
                     Entry.site_id == site.id,
                     Entry.content_type_id == content_type.id,
                     Entry.archived_at.is_(None),
-                )
+                ).order_by(Entry.website_position.nulls_last(), Entry.entry_key)
             ).all()
         )
-        return site, content_type, sorted(rows, key=lambda row: row[0].entry_key)
+        return site, content_type, rows
 
     def media_variant_keys(
         self, site: SiteRef, version_ids: set[uuid.UUID]
@@ -679,7 +691,7 @@ class SitesService:
             .outerjoin(Revision, Revision.id == head_id)
             .where(Entry.org_id == org_id, Entry.site_id == site.id,
                    Entry.content_type_id == content_type.id, Entry.archived_at.is_(None))
-            .order_by(Entry.entry_key)
+            .order_by(Entry.website_position.nulls_last(), Entry.entry_key)
         ).all()
 
     def get_product(self, org_id: str, site_key: str, product_id: str):
@@ -1085,6 +1097,47 @@ class SitesService:
             "unchanged": unchanged,
             "revision_ids": created_revisions,
         }
+
+    def set_product_order(
+        self, *, org_id: str, site_key: str, actor_sub: str,
+        expected_ids: list[uuid.UUID], ordered_ids: list[uuid.UUID], request_id: str,
+    ) -> dict[str, int]:
+        site = self._require_site(org_id, site_key)
+        if self.sites.lock_by_id(org_id, site.id) is None:
+            raise ServiceError(404, "site_not_found", "Site not found")
+        product_type = self.content_types.get(
+            org_id, site.id, PRODUCT_CONTENT_TYPE, PRODUCT_SCHEMA_VERSION
+        )
+        if product_type is None:
+            raise ServiceError(404, "content_type_not_found", "Product type not found")
+        try:
+            entries = self.db.scalars(
+                select(Entry).where(
+                    Entry.org_id == org_id, Entry.site_id == site.id,
+                    Entry.content_type_id == product_type.id, Entry.archived_at.is_(None),
+                ).order_by(Entry.website_position.nulls_last(), Entry.entry_key).with_for_update()
+            ).all()
+            by_id = {entry.id: entry for entry in entries if entry.website_visible}
+            if list(by_id) != expected_ids:
+                raise ServiceError(409, "product_order_changed", "Catalog selection or order changed")
+            if len(ordered_ids) != len(by_id) or set(ordered_ids) != set(by_id):
+                raise ServiceError(422, "product_order_invalid", "Expected each visible product once")
+            # Preserve the slots of hidden products when they return to the site.
+            ordered = iter(ordered_ids)
+            for position, entry in enumerate(entries):
+                target = by_id[next(ordered)] if entry.website_visible else entry
+                target.website_position = position
+            self.audit.create(
+                org_id=org_id, site_id=site.id, actor_sub=actor_sub,
+                action="product.order_update", entity_type="content_type",
+                entity_id=str(product_type.id), result="success",
+                request_id=request_id, metadata={"count": len(by_id)},
+            )
+            self.db.commit()
+            return {"count": len(by_id)}
+        except Exception:
+            self.db.rollback()
+            raise
 
     def set_products_visibility(
         self,
@@ -2219,7 +2272,7 @@ class SitesService:
                     Entry.content_type_id == product_type.id,
                     Entry.archived_at.is_(None),
                 )
-                .order_by(Entry.entry_key.asc())
+                .order_by(Entry.website_position.nulls_last(), Entry.entry_key)
             ).all()
         )
         product_ids: set[str] = set()
