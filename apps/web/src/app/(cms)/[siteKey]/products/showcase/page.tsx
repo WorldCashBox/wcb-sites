@@ -48,7 +48,7 @@ export default function ShowcasePage() {
       if (!taxonomy.current_revision) return setError('Сначала создайте категории каталога.')
       setRevision(taxonomy.current_revision)
       setProducts(rows.flatMap(row =>
-        row.website_visible && row.current_revision ? [row.current_revision.payload] : []))
+        row.website_visible && row.current_revision && row.current_revision.payload.category !== 'video' ? [row.current_revision.payload] : []))
     }).catch(() => { if (!cancelled) setError('Не удалось загрузить каталог. Обновите страницу.') })
     apiFetch<MediaAsset[]>(url('/media')).then(data => {
       if (!cancelled) setAssets(data)
@@ -143,7 +143,7 @@ export default function ShowcasePage() {
         onChange={e => { setScope(e.target.value); setQuery(''); setLimit(20); setNotice('') }}>
         <option value="">Главная страница</option>
         <optgroup label="Категории">
-          {revision.payload.categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          {revision.payload.categories.filter(c => c.id !== 'video').map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
         </optgroup>
       </select>
       <span role="status">{busy ? 'Подождите…' : notice}</span>
