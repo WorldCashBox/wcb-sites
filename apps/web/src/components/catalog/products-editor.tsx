@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
+import Link from 'next/link'
+import { SourcePicker } from './source-picker'
+import { OfficeCatalog, fetchBindings, type Bindings } from './OfficeCatalog'
 import { ApiError, apiFetch } from '@/lib/api'
 import { CatalogProgress } from '@/components/CatalogProgress'
 import { useActiveSite } from '@/components/ActiveSite'
@@ -47,6 +50,7 @@ type ProductPayload = {
   price?: number
   image?: string
   images?: string[]
+  sales?: { backorder?: boolean; leadTime?: string; showQuantity?: boolean }
   stock?: number
   inStock?: boolean
   sbisId?: string | number
@@ -59,14 +63,15 @@ type Control = {
   key: string
   archived?: string
   source?: string
+  source_card?: { site_key: string; name: string; product_id: string }
+  linked_sites?: string[]
   mode?: 'stock' | 'off' | 'review'
   pending?: Record<string, string | number | boolean>
   base?: Record<string, string | number | boolean>
 }
-type Policies = { items: Record<string, Control>; mode: string; admin: boolean }
+type Policies = { items: Record<string, Control>; mode: string; admin: boolean; can_link: boolean }
 const modes = [{ value: 'off', label: 'Без обновлений' }, { value: 'stock', label: 'Только остатки' },
   { value: 'review', label: 'Согласовывать изменения' }]
-type Source = { id: string; revision: string; key: string; name: string; price?: number }
 const fieldNames: Record<string, string> = { price: 'Цена', name: 'Название', stock: 'Остаток', inStock: 'В наличии' }
 function displayValue(value: unknown) {
   return typeof value === 'boolean' ? (value ? 'Да' : 'Нет') : String(value ?? '—')
@@ -288,7 +293,9 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
   const [admin, setAdmin] = useState(false)
   const [reviewOnly, setReviewOnly] = useState(false)
   const [controls, setControls] = useState<Record<string, Control>>({})
-  const [sources, setSources] = useState<Source[]>([])
+  const [canLink, setCanLink] = useState(false)
+  const [bindings, setBindings] = useState<Bindings | null>(null)
+  const [officeDialog, setOfficeDialog] = useState<{productId?: string; revision?: string} | null>(null)
   const [trashOpen, setTrashOpen] = useState(false)
   const pendingIds = useMemo(() => new Set(Object.entries(controls)
     .filter(([, state]) => !state.archived && (state.mode ?? defaultMode) === 'review' && Object.keys(state.pending ?? {}).length)
@@ -307,6 +314,9 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
   const [mediaError, setMediaError] = useState('')
   const [entry, setEntry] = useState<Entry | null>(null)
   const control = entry ? controls[entry.id] : undefined
+  const binding = entry ? bindings?.items[entry.id] : undefined
+  const shared = !!binding || !!entry?.entry_key.startsWith('product:office-') ||
+    (!!entry && !bindings)
   const [form, setForm] = useState<ProductPayload>(emptyProduct())
   const [baseline, setBaseline] = useState<ProductPayload>(emptyProduct())
   const [filter, setFilter] = useState(visibilityOnly ? selectedParam ?? '' : '')
@@ -314,7 +324,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
   const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'visible' | 'hidden'>('all')
   const [sortOrder, setSortOrder] = useState<SortOrder>('name')
   const [viewMode, setViewMode] = useState<ViewMode>('table')
-  const [visibilityAction, setVisibilityAction] = useState<'show' | 'hide'>('hide')
+  const [visibilityAction, setVisibilityAction] = useState<'show' | 'hide' | 'allow' | 'deny'>('hide')
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [currentPage, setCurrentPage] = useState(0)
   const [catalogLoadState, setCatalogLoadState] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -447,19 +457,19 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
   async function load(selectId?: string, initial = false) {
     if (initial) setCatalogLoadState('loading')
     try {
-      const [loaded, taxonomy, policy, candidates] = await Promise.all([
+      const [loaded, taxonomy, policy, directory] = await Promise.all([
         apiFetch<Entry[]>(siteApiPath(siteKey, '/products')),
         apiFetch<{
           current_revision: { id: string; payload: TaxonomyPayload } | null
         }>(siteApiPath(siteKey, '/catalog/taxonomy')),
         visibilityOnly ? null : apiFetch<Policies>(siteApiPath(siteKey, '/catalog/control')),
-        !visibilityOnly && siteKey === 'evobox'
-          ? apiFetch<Source[]>(siteApiPath(siteKey, '/catalog/control/sources')) : [],
+        visibilityOnly ? null : fetchBindings(siteKey, site.org_id),
       ])
+      setBindings(directory?.org_id === site.org_id ? directory : null)
       setControls(policy?.items ?? {})
       setDefaultMode(policy?.mode ?? 'stock')
       setAdmin(Boolean(policy?.admin))
-      setSources(candidates)
+      setCanLink(Boolean(policy?.can_link))
       setEntries(loaded)
       setCategories(taxonomy.current_revision?.payload.categories || [])
       setTaxonomyRevisionId(taxonomy.current_revision?.id || null)
@@ -755,20 +765,21 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
       return
     }
 
+    const sales = visibilityAction === 'allow' || visibilityAction === 'deny'
     const websiteVisible = visibilityAction === 'show'
     setBusy(true)
     setMessage('')
     try {
       const result = await apiFetch<{ updated: number; unchanged: number }>(
-        siteApiPath(siteKey, '/products/visibility'),
+        siteApiPath(siteKey, sales ? '/catalog/control/sales' : '/products/visibility'),
         {
           method: 'POST',
           body: JSON.stringify({
+            ...(sales ? { backorder: visibilityAction === 'allow' } : {}),
             items: selectedEntries.map((item) => ({
               product_id: item.current_revision!.payload.id,
               expected_revision_id: item.current_revision!.id,
-              expected_website_visible: item.website_visible,
-              website_visible: websiteVisible,
+              ...(!sales ? { expected_website_visible: item.website_visible, website_visible: websiteVisible } : {}),
             })),
           }),
         },
@@ -782,7 +793,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
           ? 'У выбранных товаров этот статус уже установлен.'
           : 'Статус обновлён для ' +
               formatProductCountAfterPreposition(result.updated) +
-              '. Опубликуйте каталог, затем оператор закрепит новую версию на сайте.',
+              '. Чтобы изменения появились на сайте, опубликуйте каталог.',
       )
     } catch (error) {
       const err = error as Error & { body?: ApiError; status?: number }
@@ -1006,6 +1017,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
     }
 
     function onKeyDown(event: KeyboardEvent) {
+      if (document.querySelector('dialog[open]')) return
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault()
         flushDraft()
@@ -1043,6 +1055,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
     if (!drawerOpen) return
     closeButtonRef.current?.focus({ preventScroll: true })
     function onKeyDown(event: KeyboardEvent) {
+      if (document.querySelector('dialog[open]')) return
       if (event.key === 'Escape') {
         event.preventDefault()
         closeDrawerRef.current()
@@ -1220,7 +1233,8 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
   async function archive() {
     if (!entry?.current_revision || busy) return
     if (!window.confirm('Переместить «' + (form.name || form.id) + '» в корзину? ' +
-      (siteKey === 'worldcashbox' ? 'Связанная карточка EvoBox тоже попадёт в корзину. ' : '') +
+      (control?.linked_sites?.length ? 'В корзину также попадут карточки сайтов ' +
+        control.linked_sites.join(', ') + '. ' : '') +
       'Чтобы убрать товар с сайта, опубликуйте каталог.')) return
     if (dirty) {
       if (await saveDraft(form)) setMessage('Правки сохранены. Подтвердите удаление обновлённой карточки.')
@@ -1425,6 +1439,24 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
 
   return (
     <Panel>
+      {officeDialog && bindings && <OfficeCatalog siteKey={siteKey} bindings={bindings}
+        {...officeDialog} categories={categoryOptions}
+        onClose={() => {
+          setOfficeDialog(null)
+          void fetchBindings(siteKey, site.org_id).then(setBindings)
+        }}
+        onComplete={async code => {
+          await load(code)
+          selectInUrl(code)
+          setOfficeDialog(null)
+          setTone('success')
+          setMessage('Черновик витрины обновлён. Для публикации нужен отдельный выпуск.')
+        }} />}
+      {!visibilityOnly && !bindings && catalogLoadState === 'ready' && <StatusBanner tone="warning">
+        Связь с товарами организации недоступна. Видимость можно менять. Общие поля карточек временно защищены.
+        <button type="button" className="btn btn-ghost"
+          onClick={() => void fetchBindings(siteKey, site.org_id).then(setBindings)}>Повторить</button>
+      </StatusBanner>}
       <div className={styles.toolbar}>
         <input
           className="input"
@@ -1514,10 +1546,14 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
             <span>Действие</span>
             <Select
               value={visibilityAction}
-              onChange={(value) => setVisibilityAction(value as 'show' | 'hide')}
+              onChange={(value) => setVisibilityAction(value as 'show' | 'hide' | 'allow' | 'deny')}
               options={[
                 { value: 'hide', label: 'Скрыть с сайта' },
                 { value: 'show', label: 'Показывать на сайте' },
+                ...(!visibilityOnly ? [
+                  { value: 'allow', label: 'Разрешить под заказ' },
+                  { value: 'deny', label: 'Запретить под заказ' },
+                ] : []),
               ]}
               aria-label="Действие для выбранных товаров"
             />
@@ -1550,6 +1586,15 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
               : formatProductCount(filtered.length)}
         </span>
         <div className={styles.publishControls}>
+          {bindings?.can_edit && <button className="btn btn-ghost" type="button"
+            disabled={busy || dirty || publishing || !!inlineSavingId} onClick={() => setOfficeDialog({})}>
+            Товары организации
+          </button>}
+          {!visibilityOnly && <button className="btn btn-ghost" type="button"
+            disabled={busy || dirty || publishing}
+            onClick={() => router.push(siteAppPath(siteKey, '/products?view=placements'))}>
+            Размещения
+          </button>}
           {!visibilityOnly && <button className="btn btn-ghost" type="button" aria-expanded={trashOpen}
             onClick={() => setTrashOpen(!trashOpen)}>Корзина ({trash.length})</button>}
           {!visibilityOnly && siteKey === 'worldcashbox' ? (
@@ -1845,8 +1890,13 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
                       onClick={(event) => event.stopPropagation()}
                       onKeyDown={(event) => event.stopPropagation()}
                     >
-                      {visibilityOnly ? productPrice(payload.price) : controls[item.id]?.source ? (
-                        <span title="Цена из WorldCashBox">{productPrice(payload.price)}</span>
+                      {visibilityOnly ? productPrice(payload.price) : bindings?.items[item.id] || item.entry_key.startsWith('product:office-') || !bindings ? (
+                        <button className="btn btn-ghost" type="button" disabled={busy || !!inlineSavingId}
+                          onClick={event => void select(item, event.currentTarget)}>
+                          {productPrice(payload.price)}{bindings?.items[item.id]?.pending ? ' · Обновить' : ''}
+                        </button>
+                      ) : controls[item.id]?.source ? (
+                        <span title="Цена из основной карточки">{productPrice(payload.price)}</span>
                       ) : editingPriceId === item.id ? (
                         <input
                           ref={priceInputRef}
@@ -2057,6 +2107,20 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
                   <StatusBanner tone={tone}>{message}</StatusBanner>
                 </div>
               ) : null}
+              {entry && <section className={styles.controlBox}>
+                <label className={styles.controlRow}>
+                  <OfficeCheckbox checked={entry.website_visible} disabled={busy || dirty || !!inlineSavingId}
+                    onChange={checked => void updateInlineVisibility(entry, checked)} />
+                  Выбрать для следующего выпуска
+                </label>
+                {shared && (binding && bindings?.can_edit ? <>
+                  {binding.pending && <span>У товара организации есть изменения для этой витрины.</span>}
+                  <button type="button" className="btn btn-ghost" disabled={busy || dirty || !!inlineSavingId}
+                    onClick={() => setOfficeDialog({productId: binding.product_id, revision: entry.current_revision?.id})}>
+                    Изменить общие поля товара
+                  </button>
+                </> : <span>Общие поля недоступны. Проверьте подключение и права на модуль «Товары».</span>)}
+              </section>}
               {!entry ? (
                 <Field
                   label="Код товара"
@@ -2074,7 +2138,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
               <Field
                 label="Название"
                 value={form.name}
-                disabled={Boolean(control?.source)}
+                disabled={shared || Boolean(control?.source)}
                 onChange={(value) =>
                   changeForm((current) => ({ ...current, name: value }))
                 }
@@ -2121,7 +2185,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
               <Field
                 label="Цена"
                 type="number"
-                disabled={Boolean(control?.source)}
+                disabled={shared || Boolean(control?.source)}
                 min={0}
                 step="any"
                 value={form.price === undefined ? '' : String(form.price)}
@@ -2133,7 +2197,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
                   }))
                 }}
               />
-              {entry && control && siteKey === 'worldcashbox' && form.sbisId && (
+              {entry && control && !shared && !control.source && siteKey === 'worldcashbox' && form.sbisId && (
                 <section className={styles.controlBox}>
                   <SelectField label="Обмен со СБИС" value={control.mode ?? 'inherit'} disabled={busy || dirty}
                     options={[{ value: 'inherit', label: 'Как в каталоге · ' + modes.find(m => m.value === defaultMode)?.label }, ...modes]}
@@ -2153,27 +2217,44 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
                   ))}
                 </section>
               )}
-              {siteKey === 'worldcashbox' && <>
+              {form.category !== 'services' && <section className={styles.controlBox}>
+                <strong>Наличие и продажи</strong>
+                {control?.source && <span>Настройки и остаток берутся из основной карточки.</span>}
                 <Field label="Остаток" type="number" min={0} step="any"
-                  disabled={Boolean(form.sbisId && (control?.mode ?? defaultMode) === 'stock')}
+                  disabled={shared || Boolean(control?.source || (form.sbisId && (control?.mode ?? defaultMode) === 'stock'))}
                   value={String(form.stock ?? '')}
                   onChange={v => changeForm(current => ({ ...current, stock: v ? Number(v) : undefined,
-                    inStock: v ? Number(v) > 0 : undefined }))} />
-              </>}
-              {entry && control && siteKey === 'evobox' && <section className={styles.controlBox}>
-                <SelectField label="Общий товар WorldCashBox" value={control.source ?? ''} disabled={busy || dirty}
-                  options={[{ value: '', label: 'Отдельная карточка' }, ...sources.map(row => ({
-                    value: row.id, label: row.name + ' · ' + row.key + ' · ' + productPrice(row.price)
-                  }))]}
-                  onChange={id => {
-                    const row = sources.find(item => item.id === id)
-                    if (!row) void manage(entry.id, 'unlink')
-                    else if (window.confirm('Сверьте комплектацию «' + form.name + '» и «' + row.name +
-                      '». Цена EvoBox ' + productPrice(form.price) + ' изменится на ' + productPrice(row.price) +
-                      '. Использовать название, цену и остатки WorldCashBox?'))
-                      void manage(entry.id, 'link', {source: row.id, source_revision: row.revision})
-                  }} />
-                <span>Название, цена и остатки связанной модели меняются в WorldCashBox. Фото и описание остаются на EvoBox.</span>
+                    stockUpdatedAt: undefined, inStock: v ? Number(v) > 0 : undefined }))} />
+                <label className={styles.controlRow}>
+                  <OfficeCheckbox checked={form.sales?.backorder !== false} disabled={Boolean(control?.source)}
+                    onChange={() => changeForm(c => ({ ...c, sales: { ...c.sales, backorder: c.sales?.backorder === false } }))} />
+                  Разрешить продажу под заказ, если остаток нулевой или неизвестен
+                </label>
+                {form.sales?.backorder !== false && <Field label="Срок поставки под заказ (необязательно)"
+                  value={form.sales?.leadTime ?? ''} disabled={Boolean(control?.source)}
+                  onChange={v => changeForm(c => ({ ...c, sales: { ...c.sales, leadTime: v.slice(0, 80) } }))} />}
+                <label className={styles.controlRow}>
+                  <OfficeCheckbox checked={Boolean(form.sales?.showQuantity)} disabled={Boolean(control?.source)}
+                    onChange={() => changeForm(c => ({ ...c, sales: { ...c.sales, showQuantity: !c.sales?.showQuantity } }))} />
+                  Показывать количество на сайте
+                </label>
+              </section>}
+              {entry && !shared && control && (canLink || control.source || Boolean(control.linked_sites?.length)) && <section className={styles.controlBox}>
+                {control.source ? <>
+                  {control.source_card ? <Link href={siteAppPath(control.source_card.site_key,
+                    '/products?id=' + encodeURIComponent(control.source_card.product_id))}>
+                    Основная карточка · {control.source_card.name} · {control.source_card.product_id}
+                  </Link> : <span>Товар связан с основной карточкой.</span>}
+                  {canLink && <button className="btn btn-ghost" type="button" disabled={busy || dirty}
+                    onClick={() => {
+                      if (window.confirm('Отвязать товар? Текущие значения сохранятся, синхронизация с основной карточкой прекратится.'))
+                        void manage(entry.id, 'unlink')
+                    }}>Отвязать товар</button>}
+                </> : control.linked_sites?.length ? (
+                  <span>Основная карточка для сайтов {control.linked_sites.join(', ')}</span>
+                ) : canLink ? <SourcePicker key={entry.id} siteKey={siteKey} disabled={busy || dirty}
+                  name={form.name} price={productPrice(form.price)}
+                  onLink={row => void manage(entry.id, 'link', {source: row.id, source_revision: row.revision})} /> : null}
               </section>}
               {siteKey === 'evobox' && form.storefront && (
                 <>

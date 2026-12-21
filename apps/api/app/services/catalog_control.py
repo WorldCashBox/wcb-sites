@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.models import Entry, Revision
 
-SHARED = ("name", "price", "stock", "inStock", "priceUpdatedAt", "stockUpdatedAt")
+SHARED = ("sales", "name", "price", "stock", "inStock", "priceUpdatedAt", "stockUpdatedAt")
 REVIEW = ("name", "price", "stock", "inStock")
 
 

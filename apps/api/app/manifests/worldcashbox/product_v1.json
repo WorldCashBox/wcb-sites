@@ -79,6 +79,7 @@
     },
     "sbisPriceListId": {"type": "integer", "minimum": 1},
     "priceUpdatedAt": {"type": "string", "format": "date-time"},
+    "sales": {"type": "object", "additionalProperties": false, "properties": {"backorder": {"type": "boolean"}, "leadTime": {"type": "string", "maxLength": 80}, "showQuantity": {"type": "boolean"}}},
     "stock": {"type": "number", "minimum": 0},
     "inStock": {"type": "boolean"},
     "stockUpdatedAt": {"type": "string", "format": "date-time"},

@@ -782,7 +782,7 @@ class SitesService:
         )
 
     def _archive_links(self, site, locked):
-        if site.site_key == "worldcashbox" and site.org_id == "wcb":
+        if not locked.catalog_control.get("source"):
             for card in self._linked_cards(locked):
                 card.archived_at = locked.archived_at
                 card.website_visible = False
@@ -791,17 +791,17 @@ class SitesService:
         return self.db.scalars(select(Entry).where(
             Entry.org_id == source.org_id, Entry.archived_at.is_(None),
             Entry.catalog_control["source"].astext == str(source.id),
-        ).execution_options(populate_existing=True).with_for_update()).all()
+        ).order_by(Entry.id).execution_options(populate_existing=True).with_for_update()).all()
 
     def _propagate_product(self, site, entry, payload, actor_sub, request_id):
-        if site.site_key != "worldcashbox" or site.org_id != "wcb":
+        if entry.catalog_control.get("source"):
             return
         for card in self._linked_cards(entry):
-            target = self._require_site(site.org_id, "evobox")
-            schema = self.content_types.get(site.org_id, target.id, "product", 1)
-            if not schema or target.id != card.site_id or schema.id != card.content_type_id:
-                raise ServiceError(409, "invalid_link", "Проверьте связь с EvoBox.")
+            target = self.sites.get_by_id(site.org_id, card.site_id)
+            schema = self.content_types.get(site.org_id, card.site_id, "product", 1)
             head = self.revisions.get_head(site.org_id, card.id)
+            if not target or target.id == site.id or not schema or schema.id != card.content_type_id or not head:
+                raise ServiceError(409, "invalid_link", "Проверьте связь с карточкой витрины.")
             new = shared_payload(head.payload, payload)
             if new != head.payload:
                 self._create_revision_for_resolved_entry(
@@ -1974,7 +1974,7 @@ class SitesService:
                 if locked_entry.catalog_control.get("source") and any(
                     previous_payload.get(k) != payload.get(k) for k in SHARED
                 ):
-                    raise ServiceError(409, "linked_product", "Общие поля меняются в WorldCashBox.")
+                    raise ServiceError(409, "linked_product", "Общие поля меняются в основной карточке.")
                 changed_fields = sbis_owned_changes(previous_payload, payload)
                 if changed_fields:
                     raise ServiceError(

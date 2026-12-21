@@ -1,0 +1,33 @@
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.filters, .row {
+  display: grid;
+  gap: .75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  margin-block: .75rem;
+}
+.row {
+  border-top: 1px solid var(--border, #ddd);
+  padding-top: .75rem;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.card {
+  display: flex;
+  gap: .6rem;
+  align-items: center;
+  padding-block: .25rem;
+}
+.card span {
+  margin-left: auto;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.card input {
+  width: 1.15rem;
+  height: 1.15rem;
+  flex: none;
+}

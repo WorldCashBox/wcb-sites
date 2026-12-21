@@ -1,3 +1,41 @@
+.officeCatalog {
+  width: min(42rem, 95vw);
+  max-height: 90dvh;
+  margin: auto;
+  padding: clamp(1rem, 3vw, 1.65rem);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface, #fff);
+  color: var(--ink);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.officeCatalog[open], .officeForm {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+.officeCatalog::backdrop { background: rgb(10 20 40 / 45%); }
+.officeCatalog fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: .75rem;
+  border: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.officeCatalog :global(.field) {
+  display: grid;
+  min-width: 0;
+  gap: .35rem;
+}
+.officeCatalog :global(.input) { width: 100%; min-width: 0; min-height: 2.75rem; }
+.officeCatalog [role="alert"] { color: var(--danger, #bc3643); }
+.officeCatalog > .controlRow { min-width: 0; }
+.officeCatalog > .controlRow > input { flex: 1 1 13rem; }
+
 .sbisImport {
   display: flex;
   flex: 0 1 auto;

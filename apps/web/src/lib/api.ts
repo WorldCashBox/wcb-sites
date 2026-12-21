@@ -235,15 +235,22 @@ export async function apiFetch<T>(
   if (!headers.has('Content-Type') && init.body) {
     headers.set('Content-Type', 'application/json')
   }
-  const devToken = getDevToken()
+  const officeProducts = path.startsWith('/office-products/')
+  const devToken = officeProducts ? null : getDevToken()
   if (devToken) {
     headers.set('Authorization', `Bearer ${devToken}`)
   }
-  const response = await fetch(`/backend${path}`, {
+  const url = officeProducts
+    ? OFFICE_URL + '/api/v1/products' + (path === '/office-products/' ? '' : path.slice('/office-products'.length))
+    : '/backend' + path
+  const response = await fetch(url, {
     ...init,
     headers,
     credentials: 'include',
   })
+  if (officeProducts && response.status === 401) {
+    throw apiError(401, 'office_session', 'Обновите сессию Office и повторите запрос.', '')
+  }
 
   if (response.status === 401 && !hasRetried && !isDevTokenUiEnabled()) {
     const previousContext = officeAuthContext
@@ -300,7 +307,11 @@ export async function apiFetch<T>(
         request_id: response.headers.get('x-request-id') || '',
       },
     }) as ApiError
-    const err = new Error(error.error.message) as Error & {
+    const detail = data?.detail
+    const message = error.error?.message || (typeof detail === 'string' ? detail : detail?.[0]?.msg)
+      || 'Не удалось выполнить запрос к каталогу.'
+    if (officeProducts) throw apiError(response.status, 'office_products', message, '')
+    const err = new Error(message) as Error & {
       status: number
       body: ApiError
     }

@@ -64,6 +64,7 @@ class Principal:
     role: str
     permissions: frozenset[Permission]
     machine_scope: str | None = None
+    catalog_editor: bool = False
 
     def require(self, permission: Permission) -> None:
         if permission not in self.permissions:
@@ -225,6 +226,7 @@ def authenticate_office_token(
         name=name.strip(),
         role=role,
         permissions=ROLE_PERMISSIONS[role],
+        catalog_editor=is_catalog_editor,
     )
 
 

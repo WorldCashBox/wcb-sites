@@ -120,6 +120,11 @@ class Entry(Base):
     __tablename__ = "entries"
     __table_args__ = (
         Index(
+            "uq_entries_active_catalog_source", "org_id", text("(catalog_control->>'source')"),
+            "site_id", unique=True,
+            postgresql_where=text("archived_at IS NULL AND catalog_control->>'source' IS NOT NULL"),
+        ),
+        Index(
             "uq_entries_active_org_site_type_key",
             "org_id",
             "site_id",

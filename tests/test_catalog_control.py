@@ -90,7 +90,11 @@ def test_link_preserves_local_content(client, db_session):
     assert current["payload"] == {**item, "price": 220}
     denied = client.post(url+"/revisions", headers=h, json=dict(base_revision_id=current["id"], payload=item))
     assert denied.status_code == 409
-    client.post(W+"/products/evotor/archive", headers=h, json={"expected_revision_id": revised.json()["id"]})
+    batch = {"backorder": False, "items": [{"product_id": "evotor", "expected_revision_id": revised.json()["id"]}]}
+    assert client.post(W+"/catalog/control/sales", headers=h, json=batch).json()["updated"] == 1
+    assert client.get(url, headers=h).json()["current_revision"]["payload"]["sales"] == {"backorder": False}
+    revised = client.get(W+"/products/evotor", headers=h).json()["current_revision"]
+    client.post(W+"/products/evotor/archive", headers=h, json={"expected_revision_id": revised["id"]})
     assert client.get(url, headers=h).status_code == 404
 
 def test_defaults_and_explicit_exceptions(client, db_session):
@@ -107,3 +111,43 @@ def test_defaults_and_explicit_exceptions(client, db_session):
     assert send(db_session, {**ITEM, "stock": 99})["updated"] == 1
     control(client, h, row["id"], "inherit")
     assert send(db_session, ITEM)["updated"] == 0
+
+
+def test_prepare_transfer_atomic(client, db_session):
+    h = auth_header(make_token(role="admin"))
+    create(client, h)
+    create(client, h, W, {**ITEM, "id": "second", "sbisId": "2"})
+    url = W + "/catalog/control"
+    state = client.get(url, headers=h).json()["items"]
+    items = [dict(entry_id=k, version=v["version"], revision=v["revision"])
+             for k, v in sorted(state.items()) if v["key"] in ("product:evotor", "product:second")]
+    assert len(items) == 2
+    path = url + "/prepare-transfer"
+    assert client.post(path, headers=auth_header(make_token(role="manager")), json=dict(items=items)).status_code == 403
+    assert client.post(path, headers=h, json=dict(items=[items[0], items[1] | {"version": "old"}])).status_code == 409
+    assert client.get(url, headers=h).json()["items"] == state
+    assert client.post(path, headers=h, json=dict(items=items)).json() == {"prepared": 2}
+    after = client.get(url, headers=h).json()["items"]
+    for item in items:
+        assert after[item["entry_id"]]["mode"] == "off"
+        assert after[item["entry_id"]]["revision"] == item["revision"]
+    assert client.post(path, headers=h, json=dict(items=items)).status_code == 409
+    assert send(db_session, {**ITEM, "stock": 99})["updated"] == 0
+
+
+def test_sales_atomic_and_import_safe(client, db_session):
+    h = auth_header(make_token(role="admin"))
+    policy = dict(leadTime="3–5 дней", showQuantity=True)
+    a = create(client, h, W, {**ITEM, "sales": policy})
+    b = create(client, h, W, {**ITEM, "id": "second", "sbisId": "2"})
+    url = W + "/catalog/control/sales"
+    batch = {"backorder": False, "items": [
+        {"product_id": "evotor", "expected_revision_id": a["id"]},
+        {"product_id": "second", "expected_revision_id": a["id"]}]}
+    assert client.post(url, headers=h, json=batch).status_code == 409
+    batch["items"][1]["expected_revision_id"] = b["id"]
+    assert client.post(url, headers=h, json=batch).json()["updated"] == 2
+    send(db_session, {**ITEM, "stock": 0, "sales": {"backorder": True}})
+    row = client.get(W+"/products/evotor", headers=h).json()["current_revision"]
+    assert row["payload"]["sales"] == {**policy, "backorder": False}
+    assert row["payload"]["stock"] == 0
