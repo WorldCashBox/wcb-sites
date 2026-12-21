@@ -220,6 +220,7 @@ class BulkUpsertProductsRequest(BaseModel):
 
 
 class BulkUpsertProductsOut(BaseModel):
+    skipped: list[dict[str, str]] = Field(default_factory=list)
     created: int
     updated: int
     unchanged: int

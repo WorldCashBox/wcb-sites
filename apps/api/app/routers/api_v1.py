@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.config import Settings
+from app.routers.catalog_control import router as control_router
 from app.routers.leads import router as leads_router
 from app.routers.chatbots import router as chatbots_router
 from app.deps import (
@@ -86,6 +87,7 @@ from app.services.sites import ServiceError, SitesService
 from app.services.media import MediaService
 
 router = APIRouter(prefix="/api/v1")
+router.include_router(control_router)
 router.include_router(leads_router)
 router.include_router(chatbots_router)
 router.include_router(catalog_directory_router)

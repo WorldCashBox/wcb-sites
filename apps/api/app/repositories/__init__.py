@@ -108,6 +108,7 @@ class EntryRepository:
         stmt = (
             select(Entry)
             .where(Entry.org_id == org_id, Entry.id == entry_id)
+            .execution_options(populate_existing=True)
             .with_for_update()
         )
         return self.db.scalars(stmt).first()

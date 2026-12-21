@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.services.catalog_control import SHARED, excluded_products, merge_import, shared_payload
 from app.checksum import canonical_json_bytes, payload_checksum
 from app.config import Settings, get_settings
 from app.models import (
@@ -73,7 +74,7 @@ RENDERER_CONTRACT_CATALOG = "worldcashbox-catalog@1"
 RENDERER_CONTRACT_BLOG = "worldcashbox-blog@1"
 PRODUCT_ID_RE = re.compile(r"^[A-Za-z0-9._:-]+$")
 ARTICLE_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-SBIS_OWNED_FIELDS = ("name", "price", "stock", "inStock", "priceUpdatedAt", "stockUpdatedAt", "sbisId", "sbisPriceListId", "sbisWarehouseId")
+SBIS_OWNED_FIELDS = ("sbisId", "sbisPriceListId", "sbisWarehouseId")
 
 
 def sbis_owned_changes(previous: dict[str, Any], proposed: dict[str, Any]) -> list[str]:
@@ -588,6 +589,7 @@ class SitesService:
                 if locked is None or locked.archived_at is not None:
                     raise ServiceError(404, "entry_not_found", "Product entry not found")
                 locked.archived_at = now
+                self._archive_links(site, locked)
                 self.audit.create(
                     org_id=org_id,
                     site_id=site.id,
@@ -779,6 +781,35 @@ class SitesService:
             protect_sbis_fields=True,
         )
 
+    def _archive_links(self, site, locked):
+        if site.site_key == "worldcashbox" and site.org_id == "wcb":
+            for card in self._linked_cards(locked):
+                card.archived_at = locked.archived_at
+                card.website_visible = False
+
+    def _linked_cards(self, source):
+        return self.db.scalars(select(Entry).where(
+            Entry.org_id == source.org_id, Entry.archived_at.is_(None),
+            Entry.catalog_control["source"].astext == str(source.id),
+        ).execution_options(populate_existing=True).with_for_update()).all()
+
+    def _propagate_product(self, site, entry, payload, actor_sub, request_id):
+        if site.site_key != "worldcashbox" or site.org_id != "wcb":
+            return
+        for card in self._linked_cards(entry):
+            target = self._require_site(site.org_id, "evobox")
+            schema = self.content_types.get(site.org_id, target.id, "product", 1)
+            if not schema or target.id != card.site_id or schema.id != card.content_type_id:
+                raise ServiceError(409, "invalid_link", "Проверьте связь с EvoBox.")
+            head = self.revisions.get_head(site.org_id, card.id)
+            new = shared_payload(head.payload, payload)
+            if new != head.payload:
+                self._create_revision_for_resolved_entry(
+                    org_id=site.org_id, site=target, content_type=schema, entry=card,
+                    actor_sub=actor_sub, base_revision_id=head.id, payload=new,
+                    request_id=request_id, label="product", commit=False,
+                )
+
     def archive_product(
         self,
         *,
@@ -805,6 +836,7 @@ class SitesService:
                 },
             )
         locked.archived_at = datetime.now(timezone.utc)
+        self._archive_links(site, locked)
         self.audit.create(
             org_id=org_id,
             site_id=site.id,
@@ -859,26 +891,8 @@ class SitesService:
                 if head is None:
                     missing += 1
                     continue
-                next_payload = copy.deepcopy(head.payload)
-                changed = False
-                for field in (
-                    "name",
-                    "price",
-                    "stock",
-                    "inStock",
-                    "priceUpdatedAt",
-                    "stockUpdatedAt",
-                    "sbisId",
-                    "sbisPriceListId",
-                    "sbisWarehouseId",
-                ):
-                    if field in item and next_payload.get(field) != item[field]:
-                        next_payload[field] = item[field]
-                        changed = True
-                if normalize_product_payload_for_schema(next_payload):
-                    # Clamp may change fields even when SBIS sent the same raw values.
-                    if next_payload != head.payload:
-                        changed = True
+                next_payload = merge_import(entry, head.payload, item, content_type.import_mode)
+                changed = next_payload != head.payload
                 if not changed:
                     unchanged += 1
                     continue
@@ -899,6 +913,7 @@ class SitesService:
                     base_revision_id=head.id,
                     created_by=actor_sub,
                 )
+                self._propagate_product(site, entry, next_payload, actor_sub, request_id)
                 created_revisions.append(str(revision.id))
                 updated += 1
             self.audit.create(
@@ -949,6 +964,8 @@ class SitesService:
             raise ServiceError(
                 404, "content_type_not_found", "product@1 is not configured for this site"
             )
+        excluded_keys, excluded_ids = excluded_products(self.db, org_id, site.id, content_type.id)
+        skipped = []
         created = 0
         updated = 0
         unchanged = 0
@@ -975,10 +992,20 @@ class SitesService:
                     org_id, site.id, content_type.id, entry_key, for_update=True
                 )
                 head = self.revisions.get_head(org_id, entry.id) if entry is not None else None
+                if entry is None and content_type.import_mode == "off":
+                    skipped.append({"id": product_id, "reason": "disabled"})
+                    continue
+                if entry is None and (entry_key in excluded_keys or str(item.get("sbisId")) in excluded_ids):
+                    skipped.append({"id": product_id, "reason": "archived"})
+                    continue
+                if head and has_expected_revision and expected_revision is None:
+                    # Multiple incoming rows can resolve to the same generated key.
+                    skipped.append({"id": product_id, "reason": "duplicate"})
+                    continue
                 if has_expected_revision and (head.id if head is not None else None) != expected_revision:
                     raise ServiceError(
                         409, "revision_conflict", "Product changed during SBIS import; retry the import",
-                        details={"expected": str(expected_revision) if expected_revision else None,
+                        details={"products": [{"id": product_id}], "expected": str(expected_revision) if expected_revision else None,
                                  "actual": str(head.id) if head else None},
                     )
                 if entry is not None and entry.archived_at is not None:
@@ -1034,9 +1061,10 @@ class SitesService:
                     created += 1
                     continue
 
-                next_payload = copy.deepcopy(head.payload)
-                for key, value in item.items():
-                    next_payload[key] = value
+                next_payload = merge_import(entry, head.payload, item, content_type.import_mode)
+                if next_payload == head.payload:
+                    unchanged += 1
+                    continue
                 if "gallery" not in next_payload:
                     next_payload["gallery"] = []
                 normalize_product_payload_for_schema(next_payload)
@@ -1066,6 +1094,7 @@ class SitesService:
                     base_revision_id=head.id,
                     created_by=actor_sub,
                 )
+                self._propagate_product(site, entry, next_payload, actor_sub, request_id)
                 created_revisions.append(str(revision.id))
                 updated += 1
             self.audit.create(
@@ -1078,7 +1107,7 @@ class SitesService:
                 result="success",
                 request_id=request_id,
                 metadata={
-                    "created": created,
+                    "created": created, "skipped": skipped,
                     "updated": updated,
                     "unchanged": unchanged,
                     "revision_ids": created_revisions,
@@ -1092,7 +1121,7 @@ class SitesService:
             self.db.rollback()
             raise
         return {
-            "created": created,
+            "created": created, "skipped": skipped,
             "updated": updated,
             "unchanged": unchanged,
             "revision_ids": created_revisions,
@@ -1918,7 +1947,7 @@ class SitesService:
 
         # Serialize writers on the entry row; uniqueness remains the final guard.
         locked_entry = self.entries.lock_by_id(org_id, entry.id)
-        if locked_entry is None:
+        if locked_entry is None or locked_entry.archived_at is not None:
             raise ServiceError(404, "entry_not_found", f"{label} entry not found")
 
         head = self.revisions.get_head(org_id, locked_entry.id)
@@ -1942,12 +1971,16 @@ class SitesService:
                 )
             previous_payload = dict(head.payload)
             if protect_sbis_fields:
+                if locked_entry.catalog_control.get("source") and any(
+                    previous_payload.get(k) != payload.get(k) for k in SHARED
+                ):
+                    raise ServiceError(409, "linked_product", "Общие поля меняются в WorldCashBox.")
                 changed_fields = sbis_owned_changes(previous_payload, payload)
                 if changed_fields:
                     raise ServiceError(
                         422,
                         "sbis_owned_fields",
-                        "Название, цена и остатки этого товара изменяются в СБИС.",
+                        "Нельзя менять идентификаторы связи со СБИС.",
                         details={"fields": [{"field": field, "message": "Изменяется в СБИС"} for field in changed_fields]},
                     )
             previous_checksum = head.payload_checksum
@@ -1984,6 +2017,8 @@ class SitesService:
                     "payload_checksum": checksum,
                 },
             )
+            if content_type.key == "product":
+                self._propagate_product(site, locked_entry, payload, actor_sub, request_id)
             if commit:
                 self.db.commit()
                 self.db.refresh(revision)

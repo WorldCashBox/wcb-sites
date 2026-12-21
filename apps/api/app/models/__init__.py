@@ -96,6 +96,7 @@ class ContentType(Base):
     site_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     key: Mapped[str] = mapped_column(String(128), nullable=False)
     schema_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    import_mode: Mapped[str] = mapped_column(String(12), nullable=False, server_default="stock")
     json_schema: Mapped[dict] = mapped_column(JSONB, nullable=False)
     ui_schema: Mapped[dict] = mapped_column(
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
@@ -155,6 +156,7 @@ class Entry(Base):
     archived_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    catalog_control: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     website_position: Mapped[int | None] = mapped_column(Integer, nullable=True)
     website_visible: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")

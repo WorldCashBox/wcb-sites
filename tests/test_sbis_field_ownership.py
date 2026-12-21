@@ -8,9 +8,9 @@ from tests.conftest import auth_header, make_token
 def test_linked_product_keeps_sbis_fields_but_allows_site_content():
     original = {"sbisId": "123", "name": "Товар", "price": 10, "stock": 4, "description": "old"}
     assert sbis_owned_changes(original, {**original, "description": "new"}) == []
-    assert sbis_owned_changes(original, {**original, "name": "new", "price": 20}) == ["name", "price"]
+    assert sbis_owned_changes(original, {**original, "name": "new", "price": 20}) == []
     assert sbis_owned_changes(original, {**original, "sbisId": None}) == ["sbisId"]
-    assert sbis_owned_changes(original, {**original, "stock": 0}) == ["stock"]
+    assert sbis_owned_changes(original, {**original, "stock": 0}) == []
 
 
 def test_manual_product_remains_editable():
@@ -26,10 +26,10 @@ def test_product_revision_enforces_sbis_ownership(client):
     assert created.status_code == 200, created.text
     revision_id = created.json()["id"]
     url = f"{base}/linked/revisions"
-    denied = client.post(url, headers=headers, json={"base_revision_id": revision_id, "payload": {**payload, "price": 20}})
+    denied = client.post(url, headers=headers, json={"base_revision_id": revision_id, "payload": {**payload, "sbisId": "456"}})
     assert denied.status_code == 422, denied.text
     assert denied.json()["error"]["code"] == "sbis_owned_fields"
-    allowed = client.post(url, headers=headers, json={"base_revision_id": revision_id, "payload": {**payload, "description": "new"}})
+    allowed = client.post(url, headers=headers, json={"base_revision_id": revision_id, "payload": {**payload, "description": "new", "name": "CMS", "price": 20}})
     assert allowed.status_code == 200, allowed.text
 
 
@@ -40,7 +40,7 @@ def test_bulk_import_rejects_stale_product_snapshot(client, db_session):
     created = client.post(base, headers=headers, json={"base_revision_id": None, "payload": payload})
     assert created.status_code == 200, created.text
     revision_id = created.json()["id"]
-    edited = client.post(f"{base}/race/revisions", headers=headers, json={"base_revision_id": revision_id, "payload": {**payload, "description": "new"}})
+    edited = client.post(f"{base}/race/revisions", headers=headers, json={"base_revision_id": revision_id, "payload": {**payload, "description": "new", "name": "CMS", "price": 20}})
     assert edited.status_code == 200, edited.text
     with pytest.raises(ServiceError) as error:
         SitesService(db_session).bulk_upsert_products(org_id="wcb", site_key="worldcashbox", actor_sub="sbis", items=[{**payload, "price": 20, "_expected_revision_id": revision_id}], request_id="test")

@@ -1026,3 +1026,21 @@ html[data-theme='dark'] .addFeature {
 .orderControls button:enabled:hover { background: var(--nav-hover); }
 .orderControls button:disabled { opacity: 0.4; }
 .orderControls input { width: 4rem; }
+
+.controlBox {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border, #dce1e8);
+  border-radius: 12px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.controlRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.controlRow > span { flex: 1 1 200px; }

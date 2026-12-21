@@ -47,7 +47,29 @@ type ProductPayload = {
   price?: number
   image?: string
   images?: string[]
+  stock?: number
+  inStock?: boolean
   sbisId?: string | number
+}
+
+type Control = {
+  version: string
+  revision: string
+  name: string
+  key: string
+  archived?: string
+  source?: string
+  mode?: 'stock' | 'off' | 'review'
+  pending?: Record<string, string | number | boolean>
+  base?: Record<string, string | number | boolean>
+}
+type Policies = { items: Record<string, Control>; mode: string; admin: boolean }
+const modes = [{ value: 'off', label: 'Без обновлений' }, { value: 'stock', label: 'Только остатки' },
+  { value: 'review', label: 'Согласовывать изменения' }]
+type Source = { id: string; revision: string; key: string; name: string; price?: number }
+const fieldNames: Record<string, string> = { price: 'Цена', name: 'Название', stock: 'Остаток', inStock: 'В наличии' }
+function displayValue(value: unknown) {
+  return typeof value === 'boolean' ? (value ? 'Да' : 'Нет') : String(value ?? '—')
 }
 
 type Revision = { id: string; number: number; payload: ProductPayload }
@@ -114,7 +136,9 @@ function formatSbisImportSummary(status: SbisImportStatus) {
     'Создано ' +
     PRODUCT_NUMBER_FORMATTER.format(created) +
     ', обновлено ' +
-    PRODUCT_NUMBER_FORMATTER.format(updated)
+    PRODUCT_NUMBER_FORMATTER.format(updated) +
+    (Array.isArray(status.stats?.cmsSkipped) && status.stats.cmsSkipped.length
+      ? ', пропущено в CMS ' + status.stats.cmsSkipped.length : '')
   )
 }
 
@@ -260,6 +284,16 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
   const selectedParam = searchParams.get('id')
   const { register, unregister } = useEditorChrome()
 
+  const [defaultMode, setDefaultMode] = useState('stock')
+  const [admin, setAdmin] = useState(false)
+  const [reviewOnly, setReviewOnly] = useState(false)
+  const [controls, setControls] = useState<Record<string, Control>>({})
+  const [sources, setSources] = useState<Source[]>([])
+  const [trashOpen, setTrashOpen] = useState(false)
+  const pendingIds = useMemo(() => new Set(Object.entries(controls)
+    .filter(([, state]) => !state.archived && (state.mode ?? defaultMode) === 'review' && Object.keys(state.pending ?? {}).length)
+    .map(([id]) => id)), [controls, defaultMode])
+  const trash = Object.entries(controls).filter(([, state]) => state.archived)
   const [entries, setEntries] = useState<Entry[]>([])
   const photoOptions = useMemo(() => {
     if (siteKey !== 'evobox') return []
@@ -272,6 +306,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
   const [mediaLoading, setMediaLoading] = useState(true)
   const [mediaError, setMediaError] = useState('')
   const [entry, setEntry] = useState<Entry | null>(null)
+  const control = entry ? controls[entry.id] : undefined
   const [form, setForm] = useState<ProductPayload>(emptyProduct())
   const [baseline, setBaseline] = useState<ProductPayload>(emptyProduct())
   const [filter, setFilter] = useState(visibilityOnly ? selectedParam ?? '' : '')
@@ -347,6 +382,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
       const payload = item.current_revision?.payload
       if (!payload) return false
       if (categoryFilter && payload.category !== categoryFilter) return false
+      if (reviewOnly && !pendingIds.has(item.id)) return false
       if (visibilityFilter === 'visible' && !item.website_visible) return false
       if (visibilityFilter === 'hidden' && item.website_visible) return false
       if (!query) return true
@@ -380,7 +416,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
       }
       return (left.name || left.id).localeCompare(right.name || right.id, 'ru')
     })
-  }, [entries, filter, categoryFilter, visibilityFilter, sortOrder, names, categories])
+  }, [entries, filter, categoryFilter, visibilityFilter, sortOrder, names, categories, pendingIds, reviewOnly])
 
   const filteredProductIds = useMemo(
     () =>
@@ -411,12 +447,19 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
   async function load(selectId?: string, initial = false) {
     if (initial) setCatalogLoadState('loading')
     try {
-      const [loaded, taxonomy] = await Promise.all([
+      const [loaded, taxonomy, policy, candidates] = await Promise.all([
         apiFetch<Entry[]>(siteApiPath(siteKey, '/products')),
         apiFetch<{
           current_revision: { id: string; payload: TaxonomyPayload } | null
         }>(siteApiPath(siteKey, '/catalog/taxonomy')),
+        visibilityOnly ? null : apiFetch<Policies>(siteApiPath(siteKey, '/catalog/control')),
+        !visibilityOnly && siteKey === 'evobox'
+          ? apiFetch<Source[]>(siteApiPath(siteKey, '/catalog/control/sources')) : [],
       ])
+      setControls(policy?.items ?? {})
+      setDefaultMode(policy?.mode ?? 'stock')
+      setAdmin(Boolean(policy?.admin))
+      setSources(candidates)
       setEntries(loaded)
       setCategories(taxonomy.current_revision?.payload.categories || [])
       setTaxonomyRevisionId(taxonomy.current_revision?.id || null)
@@ -1139,20 +1182,56 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
     }
   }
 
-  async function archive() {
-    if (!entry?.current_revision || busy) return
-    if (!window.confirm('Отправить товар «' + (form.name || form.id) + '» в архив?')) return
-    if (dirty && !(await saveDraft(form))) return
+  async function changeDefault(mode: string) {
+    if (busy || dirty || !window.confirm('Сменить режим для всего каталога? Индивидуальные настройки сохранятся.')) return
     setBusy(true)
     try {
-      const fresh = await apiFetch<Entry>(
-        siteApiPath(siteKey, '/products/' + form.id),
-      )
-      if (!fresh.current_revision) throw new Error('Не удалось загрузить актуальную карточку.')
+      await apiFetch(siteApiPath(siteKey, '/catalog/control/defaults'), {
+        method: 'POST', body: JSON.stringify({ mode, expected: defaultMode }),
+      })
+      setReviewOnly(false)
+      await load()
+    } catch (error) {
+      setTone('error')
+      setMessage((error as Error).message)
+    } finally { setBusy(false) }
+  }
+
+  async function manage(id: string, action: string, extra: Record<string, string> = {}) {
+    const state = controls[id]
+    if (!state || busy || dirty) return
+    if (action === 'purge' && !window.confirm('Безвозвратно удалить карточку «' + state.name + '» и историю её правок?')) return
+    setBusy(true)
+    try {
+      await apiFetch(siteApiPath(siteKey, '/catalog/control/' + id), {
+        method: 'POST',
+        body: JSON.stringify({ action, version: state.version, ...extra,
+          revision: entry?.id === id ? entry.current_revision?.id : state.revision }),
+      })
+      await load(drawerOpen ? form.id : undefined)
+      setTone('success')
+      setMessage(action === 'restore' ? 'Товар восстановлен без публикации.' : 'Изменение сохранено.')
+    } catch (error) {
+      setTone('error')
+      setMessage((error as Error).message)
+    } finally { setBusy(false) }
+  }
+
+  async function archive() {
+    if (!entry?.current_revision || busy) return
+    if (!window.confirm('Переместить «' + (form.name || form.id) + '» в корзину? ' +
+      (siteKey === 'worldcashbox' ? 'Связанная карточка EvoBox тоже попадёт в корзину. ' : '') +
+      'Чтобы убрать товар с сайта, опубликуйте каталог.')) return
+    if (dirty) {
+      if (await saveDraft(form)) setMessage('Правки сохранены. Подтвердите удаление обновлённой карточки.')
+      return
+    }
+    setBusy(true)
+    try {
       await apiFetch(siteApiPath(siteKey, '/products/' + form.id + '/archive'), {
         method: 'POST',
         body: JSON.stringify({
-          expected_revision_id: fresh.current_revision.id,
+          expected_revision_id: entry.current_revision.id,
         }),
       })
       setEntry(null)
@@ -1164,7 +1243,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
       selectInUrl(null)
       await load()
       setTone('success')
-      setMessage('Товар отправлен в архив.')
+      setMessage('Товар в корзине. Опубликуйте каталог для обновления сайта.')
       setSavedFlash(false)
     } catch (error) {
       const err = error as Error & { body?: ApiError }
@@ -1471,6 +1550,8 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
               : formatProductCount(filtered.length)}
         </span>
         <div className={styles.publishControls}>
+          {!visibilityOnly && <button className="btn btn-ghost" type="button" aria-expanded={trashOpen}
+            onClick={() => setTrashOpen(!trashOpen)}>Корзина ({trash.length})</button>}
           {!visibilityOnly && siteKey === 'worldcashbox' ? (
             <div className={styles.sbisImport}>
               <button
@@ -1555,9 +1636,29 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
         <p>Меняйте позицию стрелками или введите номер и нажмите Enter. Позиции считаются в текущем списке. Изменения сохраняются автоматически.</p>
       )}
       {publishError ? <StatusBanner tone="error">{publishError}</StatusBanner> : null}
+      {!visibilityOnly && siteKey === 'worldcashbox' && <div className={styles.controlRow}>
+        {admin && <SelectField label="СБИС по умолчанию" value={defaultMode} options={modes}
+          disabled={busy || dirty || sbisImportStatus?.status === 'running'} onChange={mode => void changeDefault(mode)} />}
+        {(reviewOnly || pendingIds.size > 0) && <button className="btn btn-ghost" type="button"
+          aria-pressed={reviewOnly} onClick={() => { setReviewOnly(!reviewOnly); setCurrentPage(0) }}>
+          {reviewOnly ? 'Все товары' : 'На согласовании (' + pendingIds.size + ')'}</button>}
+      </div>}
+      {trashOpen && !visibilityOnly && <section className={styles.controlBox}>
+        <strong>Корзина</strong>
+        <span>После восстановления товар останется скрытым. Связь между витринами нужно настроить заново.</span>
+        {!trash.length && <span>Корзина пуста</span>}
+        {trash.map(([id, row]) => <div key={id} className={styles.controlRow}>
+          <span>{row.name} · {row.key.slice(8)} · {new Date(row.archived!).toLocaleDateString('ru-RU')}</span>
+          <button type="button" className="btn btn-ghost" disabled={busy || dirty}
+            onClick={() => void manage(id, 'restore')}>Восстановить</button>
+          {admin && <button type="button" className="btn btn-ghost" disabled={busy || dirty}
+            onClick={() => void manage(id, 'purge')}>Удалить навсегда</button>}
+        </div>)}
+      </section>}
       {sbisImportStatus?.status === 'error' ? (
         <StatusBanner tone="error">
-          {sbisImportStatus.message || sbisImportStatus.error || 'Импорт из СБИС завершился с ошибкой.'}
+          {sbisImportStatus.phase === 'interrupted' ? sbisImportStatus.message :
+            sbisImportStatus.error || sbisImportStatus.message || 'Импорт из СБИС завершился с ошибкой.'}
         </StatusBanner>
       ) : null}
       {sbisImportError ? <StatusBanner tone="error">{sbisImportError}</StatusBanner> : null}
@@ -1744,8 +1845,8 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
                       onClick={(event) => event.stopPropagation()}
                       onKeyDown={(event) => event.stopPropagation()}
                     >
-                      {visibilityOnly ? productPrice(payload.price) : payload.sbisId ? (
-                        <span title="Цена изменяется в СБИС">{productPrice(payload.price)}</span>
+                      {visibilityOnly ? productPrice(payload.price) : controls[item.id]?.source ? (
+                        <span title="Цена из WorldCashBox">{productPrice(payload.price)}</span>
                       ) : editingPriceId === item.id ? (
                         <input
                           ref={priceInputRef}
@@ -1973,7 +2074,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
               <Field
                 label="Название"
                 value={form.name}
-                disabled={Boolean(entry && form.sbisId)}
+                disabled={Boolean(control?.source)}
                 onChange={(value) =>
                   changeForm((current) => ({ ...current, name: value }))
                 }
@@ -2020,7 +2121,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
               <Field
                 label="Цена"
                 type="number"
-                disabled={Boolean(entry && form.sbisId)}
+                disabled={Boolean(control?.source)}
                 min={0}
                 step="any"
                 value={form.price === undefined ? '' : String(form.price)}
@@ -2032,9 +2133,48 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
                   }))
                 }}
               />
-              {entry && form.sbisId ? (
-                <p className="field-hint">Название и цена изменяются в СБИС.</p>
-              ) : null}
+              {entry && control && siteKey === 'worldcashbox' && form.sbisId && (
+                <section className={styles.controlBox}>
+                  <SelectField label="Обмен со СБИС" value={control.mode ?? 'inherit'} disabled={busy || dirty}
+                    options={[{ value: 'inherit', label: 'Как в каталоге · ' + modes.find(m => m.value === defaultMode)?.label }, ...modes]}
+                    onChange={mode => {
+                      if (!Object.keys(control.pending ?? {}).length || window.confirm('Сбросить предложения СБИС при смене режима?'))
+                        void manage(entry.id, mode === 'inherit' ? 'inherit' : 'mode', mode === 'inherit' ? {} : { mode })
+                    }} />
+                  {(control.mode ?? defaultMode) === 'review' && Object.entries(control.pending ?? {}).map(([field, value]) => (
+                    <div className={styles.controlRow} key={field}>
+                      <span>{fieldNames[field]} · CMS {displayValue(form[field as keyof ProductPayload])}
+                        {' · '}СБИС {displayValue(value)} · ранее {displayValue(control.base?.[field])}</span>
+                      <button type="button" className="btn btn-ghost" disabled={busy || dirty}
+                        onClick={() => void manage(entry.id, 'accept', { field })}>Принять</button>
+                      <button type="button" className="btn btn-ghost" disabled={busy || dirty}
+                        onClick={() => void manage(entry.id, 'reject', { field })}>Оставить в CMS</button>
+                    </div>
+                  ))}
+                </section>
+              )}
+              {siteKey === 'worldcashbox' && <>
+                <Field label="Остаток" type="number" min={0} step="any"
+                  disabled={Boolean(form.sbisId && (control?.mode ?? defaultMode) === 'stock')}
+                  value={String(form.stock ?? '')}
+                  onChange={v => changeForm(current => ({ ...current, stock: v ? Number(v) : undefined,
+                    inStock: v ? Number(v) > 0 : undefined }))} />
+              </>}
+              {entry && control && siteKey === 'evobox' && <section className={styles.controlBox}>
+                <SelectField label="Общий товар WorldCashBox" value={control.source ?? ''} disabled={busy || dirty}
+                  options={[{ value: '', label: 'Отдельная карточка' }, ...sources.map(row => ({
+                    value: row.id, label: row.name + ' · ' + row.key + ' · ' + productPrice(row.price)
+                  }))]}
+                  onChange={id => {
+                    const row = sources.find(item => item.id === id)
+                    if (!row) void manage(entry.id, 'unlink')
+                    else if (window.confirm('Сверьте комплектацию «' + form.name + '» и «' + row.name +
+                      '». Цена EvoBox ' + productPrice(form.price) + ' изменится на ' + productPrice(row.price) +
+                      '. Использовать название, цену и остатки WorldCashBox?'))
+                      void manage(entry.id, 'link', {source: row.id, source_revision: row.revision})
+                  }} />
+                <span>Название, цена и остатки связанной модели меняются в WorldCashBox. Фото и описание остаются на EvoBox.</span>
+              </section>}
               {siteKey === 'evobox' && form.storefront && (
                 <>
                   <Field label="Краткое описание" multiline value={form.storefront.evobox.shortDescription}
@@ -2192,7 +2332,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
                     disabled={busy}
                     onClick={() => void archive()}
                   >
-                    В архив
+                    Удалить
                   </button>
                 ) : null}
               </div>
