@@ -10,13 +10,14 @@ export const states = [
 
 export type Lead = {
   id: string
+  revision?: number
   status: string
   created_at: string
   payload: {
     name: string; city: string; phone: string; email?: string; comment?: string
     formType: keyof typeof forms
     productName?: string; productSlug?: string; serviceTopic?: string; sourcePage?: string
-    emailOk?: boolean; crmOk?: boolean; conversationId?: string
+    emailOk?: boolean; crmOk?: boolean; conversationId?: string; pageSeconds?: number
   }
 }
 

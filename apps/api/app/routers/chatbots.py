@@ -1,11 +1,12 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.deps import db_dep, request_id_dep, require_admin
+from app.deps import db_dep, request_id_dep, require_admin, settings_dep
+from app.integrations import office_requests
 from app.models import AuditEvent
 from app.routers.leads import machine, scope
 
@@ -36,7 +37,8 @@ def turn(body: Turn, params=Depends(machine), db: Session = Depends(db_dep)):
 
 
 @router.get("/sites/{site_key}/conversations")
-def conversations(site_key: str, response: Response, offset: int = Query(0, ge=0),
+def conversations(site_key: str, request: Request, response: Response, offset: int = Query(0, ge=0),
+                  config=Depends(settings_dep),
                   principal=Depends(require_admin), db: Session = Depends(db_dep)):
     response.headers["Cache-Control"] = "private, no-store"
     params = scope(db, principal.org_id, site_key)
@@ -47,18 +49,29 @@ def conversations(site_key: str, response: Response, offset: int = Query(0, ge=0
             ORDER BY latest DESC, conversation_id LIMIT 21 OFFSET :offset
         )
         SELECT r.conversation_id AS id, r.latest, (
-            SELECT payload->>'name' FROM site_leads
-            WHERE org_id=:org AND site_id=:site
-            AND payload->>'conversationId'=r.conversation_id::text
-            ORDER BY created_at DESC LIMIT 1
-        ) AS name, (
             SELECT jsonb_agg(jsonb_build_object('message', message, 'answer', answer,
                 'time',created_at) ORDER BY created_at,external_id)
             FROM assistant_turns t WHERE t.org_id=:org AND t.site_id=:site
             AND t.conversation_id=r.conversation_id
         ) AS turns FROM recent r ORDER BY r.latest DESC, r.conversation_id
     """), dict(params, offset=offset)).mappings().all()
-    return {"items": [dict(row) for row in rows[:20]], "more": len(rows) > 20}
+    ids = [str(row["id"]) for row in rows[:20]]
+    names = {}
+    if ids and office_requests.enabled(config, principal.org_id, site_key):
+        try:
+            names = office_requests.user_call(config, request, principal, site_key,
+                                               suffix="/conversation-names", params={"ids": ids})
+        except HTTPException:
+            # A conversation remains available without access to the request module.
+            pass
+    elif ids:
+        names = dict(db.execute(text("""
+            SELECT payload->>'conversationId', payload->>'name' FROM site_leads
+            WHERE org_id=:org AND site_id=:site AND payload->>'conversationId'=ANY(:ids)
+            ORDER BY created_at, id
+        """), dict(params, ids=ids)).all())
+    return {"items": [dict(row, name=names.get(str(row["id"]))) for row in rows[:20]],
+            "more": len(rows) > 20}
 
 
 class Profile(BaseModel):

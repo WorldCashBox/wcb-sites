@@ -23,6 +23,8 @@ class Settings(BaseSettings):
 
     app_env: str = "development"
     site_ingest_tokens: dict[str, dict[str, str]] = Field(default_factory=dict, repr=False)
+    office_request_sites: dict[str, list[str]] = Field(default_factory=dict)
+    office_request_tokens: dict[str, dict[str, str]] = Field(default_factory=dict, repr=False)
     database_url: str = "postgresql+psycopg://sites:sites@localhost:5434/wcb_sites"
     database_connect_timeout_seconds: int = 3
 

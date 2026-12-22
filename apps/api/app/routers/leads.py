@@ -3,12 +3,13 @@ import secrets
 from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.deps import db_dep, request_id_dep, require_admin, settings_dep
+from app.deps import db_dep, request_id_dep, require_admin, require_read, settings_dep
+from app.integrations import office_requests
 from app.models import AuditEvent
 from app.repositories import SiteRepository
 
@@ -31,6 +32,7 @@ class Lead(BaseModel):
     sourcePage: str | None = Field(None, max_length=2048)
     serviceTopic: str | None = None
     conversationId: str | None = None
+    pageSeconds: int | None = Field(None, strict=True, ge=0, le=604800)
     emailOk: bool | None = None
     crmOk: bool | None = None
 
@@ -38,6 +40,7 @@ class Lead(BaseModel):
 class Change(BaseModel):
     status: Status
     previous: Status
+    revision: int | None = Field(None, ge=1)
 
 
 def scope(db, org, key):
@@ -62,10 +65,16 @@ def machine(site_key: str, authorization: str = Header(""), settings=Depends(set
 
 
 @router.post("/internal/{site_key}/leads")
-def ingest(body: Lead, params=Depends(machine), db: Session = Depends(db_dep)):
+def ingest(site_key: str, body: Lead, params=Depends(machine), db: Session = Depends(db_dep),
+           settings=Depends(settings_dep)):
+    if office_requests.enabled(settings, params["org"], site_key):
+        return office_requests.submit(settings, params["org"], site_key, body)
     params = dict(params)
+    payload = body.model_dump(exclude={"external_id"})
+    if body.pageSeconds is None:
+        payload.pop("pageSeconds")
     params.update(id=uuid4(), external=body.external_id,
-                  data=json.dumps(body.model_dump(exclude={"external_id"})))
+                  data=json.dumps(payload))
     inserted = db.scalar(text("""
         INSERT INTO site_leads (id,org_id,site_id,external_id,payload)
         VALUES (:id,:org,:site,:external,CAST(:data AS jsonb))
@@ -81,10 +90,18 @@ def ingest(body: Lead, params=Depends(machine), db: Session = Depends(db_dep)):
 
 
 @router.get("/sites/{site_key}/leads")
-def leads(site_key: str, response: Response, offset: int = Query(0, ge=0),
-          principal=Depends(require_admin), db: Session = Depends(db_dep)):
+def leads(site_key: str, request: Request, response: Response, offset: int = Query(0, ge=0),
+          principal=Depends(require_read), db: Session = Depends(db_dep), settings=Depends(settings_dep)):
     response.headers["Cache-Control"] = "private, no-store"
     params = scope(db, principal.org_id, site_key)
+    if office_requests.enabled(settings, principal.org_id, site_key):
+        data = office_requests.user_call(settings, request, principal, site_key, params={"offset": offset})
+        if not isinstance(data.get("items"), list) or any(
+            not isinstance(row, dict) or row.get("source") != "site-" + site_key for row in data["items"]
+        ):
+            raise HTTPException(502, "Invalid Office response")
+        return data
+    require_admin(principal)
     rows = db.execute(text("""
         SELECT id, created_at, status, payload FROM site_leads
         WHERE org_id=:org AND site_id=:site ORDER BY created_at DESC,id DESC
@@ -94,9 +111,21 @@ def leads(site_key: str, response: Response, offset: int = Query(0, ge=0),
 
 
 @router.patch("/sites/{site_key}/leads/{lead_id}")
-def change(site_key: str, lead_id: UUID, body: Change, principal=Depends(require_admin),
+def change(site_key: str, lead_id: UUID, body: Change, request: Request, principal=Depends(require_read),
+           settings=Depends(settings_dep),
            db: Session = Depends(db_dep), request_id=Depends(request_id_dep)):
     params = scope(db, principal.org_id, site_key)
+    if office_requests.enabled(settings, principal.org_id, site_key):
+        if body.revision is None:
+            raise HTTPException(409, "Refresh leads")
+        result = office_requests.user_call(settings, request, principal, site_key, "PATCH",
+                                           "/" + str(lead_id), json=body.model_dump())
+        if result.get("ok") is not True:
+            raise HTTPException(502, "Invalid receipt")
+        return {"status": body.status}
+    require_admin(principal)
+    if body.revision is not None:
+        raise HTTPException(409, "Refresh leads")
     changed = db.scalar(text("""
         UPDATE site_leads SET status=:status WHERE org_id=:org AND site_id=:site
         AND id=:id AND status=:previous RETURNING id

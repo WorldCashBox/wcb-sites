@@ -61,7 +61,8 @@ function LeadCard({ row, saving, onChange }: {
         </div>
       </div>
       <footer className={styles.footer}>
-        <span>Сохранено в CMS</span>
+        <span>{row.revision ? 'Заявка Office' : 'Сохранено в CMS'}</span>
+        {p.pageSeconds != null && p.pageSeconds < 3 && <span className={styles.failed}>Возможный спам · форма заполнена менее чем за 3 секунды</span>}
         {p.emailOk && <span>Письмо отправлено</span>}
         {p.crmOk && <span>Передано в СБИС</span>}
         {(p.emailOk === false || p.crmOk === false) && (
@@ -106,7 +107,7 @@ function Inbox({ path }: { path: string }) {
     setError('')
     apiFetch<InboxPage>(path + '?offset=' + offset, { cache: 'no-store' })
       .then(data => { if (active) setPage(data) })
-      .catch(() => { if (active) setError('Не удалось получить заявки. Проверьте доступ администратора.') })
+      .catch(() => { if (active) setError('Не удалось получить заявки. Проверьте доступ к заявкам и обновите страницу.') })
     return () => { active = false }
   }, [path, offset, version])
 
@@ -115,7 +116,7 @@ function Inbox({ path }: { path: string }) {
     setError('')
     try {
       await apiFetch(path + '/' + row.id, {
-        method: 'PATCH', body: JSON.stringify({ previous: row.status, status }),
+        method: 'PATCH', body: JSON.stringify({ previous: row.status, status, revision: row.revision }),
       })
       refresh(v => v + 1)
     } catch {
