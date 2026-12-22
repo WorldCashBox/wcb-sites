@@ -24,7 +24,9 @@ class Turn(BaseModel):
 
 
 @router.post("/internal/{site_key}/turns")
-def turn(body: Turn, params=Depends(machine), db: Session = Depends(db_dep)):
+def turn(site_key: str, body: Turn, config=Depends(settings_dep), params=Depends(machine), db: Session = Depends(db_dep)):
+    if site_key in config.office_chatbot_sites.get(params["org"], []):
+        return office_requests.bot_machine(config, params["org"], site_key, body)
     if not profile(db, params)["history_enabled"]:
         return {"created": False}
     inserted = db.scalar(text("""
@@ -41,6 +43,10 @@ def conversations(site_key: str, request: Request, response: Response, offset: i
                   config=Depends(settings_dep),
                   principal=Depends(require_admin), db: Session = Depends(db_dep)):
     response.headers["Cache-Control"] = "private, no-store"
+    if site_key in config.office_chatbot_sites.get(principal.org_id, []):
+        scope(db, principal.org_id, site_key)
+        return office_requests.bot_admin(config, request, principal, site_key,
+                                         suffix="/conversations", params={"offset": offset})
     params = scope(db, principal.org_id, site_key)
     rows = db.execute(text("""
         WITH recent AS (
@@ -91,19 +97,27 @@ def profile(db, params):
 
 
 @router.get("/internal/{site_key}/chatbot")
-def widget(params=Depends(machine), db: Session = Depends(db_dep)):
+def widget(site_key: str, config=Depends(settings_dep), params=Depends(machine), db: Session = Depends(db_dep)):
+    if site_key in config.office_chatbot_sites.get(params["org"], []):
+        return office_requests.bot_machine(config, params["org"], site_key)
     return profile(db, params)
 
 
 @router.get("/sites/{site_key}/chatbot")
-def settings(site_key: str, principal=Depends(require_admin), db: Session = Depends(db_dep)):
-    return profile(db, scope(db, principal.org_id, site_key))
+def settings(site_key: str, request: Request, response: Response, config=Depends(settings_dep), principal=Depends(require_admin), db: Session = Depends(db_dep)):
+    response.headers["Cache-Control"] = "private, no-store"
+    params = scope(db, principal.org_id, site_key)
+    if site_key in config.office_chatbot_sites.get(principal.org_id, []):
+        return office_requests.bot_admin(config, request, principal, site_key)
+    return profile(db, params)
 
 
 @router.put("/sites/{site_key}/chatbot")
-def configure(site_key: str, body: Profile, principal=Depends(require_admin),
+def configure(site_key: str, body: Profile, request: Request, config=Depends(settings_dep), principal=Depends(require_admin),
               db: Session = Depends(db_dep), request_id=Depends(request_id_dep)):
     params = scope(db, principal.org_id, site_key)
+    if site_key in config.office_chatbot_sites.get(principal.org_id, []):
+        return office_requests.bot_admin(config, request, principal, site_key, "PUT", json=body.model_dump())
     query = """
         INSERT INTO site_chatbots(org_id,site_id,name,welcome,history_enabled,version)
         VALUES (:org,:site,:name,:welcome,:history_enabled,1)
@@ -122,3 +136,40 @@ def configure(site_key: str, body: Profile, principal=Depends(require_admin),
                       entity_id=str(params["site"]), result="success", request_id=request_id))
     db.commit()
     return dict(row)
+
+
+class Question(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message: str = Field(min_length=1, max_length=500)
+    history: list[dict[str, str]] = Field(default_factory=list, max_length=12)
+    catalog: str = Field(default="", max_length=8000)
+    price: str = Field(default="", max_length=5000)
+    kso: str = Field(default="", max_length=5000)
+
+
+@router.post("/internal/{site_key}/resolve")
+def resolve(site_key: str, body: Question, config=Depends(settings_dep), params=Depends(machine)):
+    if site_key not in config.office_chatbot_sites.get(params["org"], []):
+        raise HTTPException(404, "Office bot disabled")
+    return office_requests.bot_machine(config, params["org"], site_key, body, suffix="/resolve")
+
+
+@router.get("/internal/{site_key}/suggestions")
+def suggestions(site_key: str, config=Depends(settings_dep), params=Depends(machine)):
+    if site_key not in config.office_chatbot_sites.get(params["org"], []):
+        raise HTTPException(404, "Office bot disabled")
+    return office_requests.bot_machine(config, params["org"], site_key, suffix="/suggestions")
+
+
+class Selection(BaseModel):
+    businessType: str
+    needs: list[str] = Field(max_length=4)
+    budget: str
+    size: str
+
+
+@router.post("/internal/{site_key}/recommend")
+def recommend(site_key: str, body: Selection, config=Depends(settings_dep), params=Depends(machine)):
+    if site_key not in config.office_chatbot_sites.get(params["org"], []):
+        raise HTTPException(404, "Office bot disabled")
+    return office_requests.bot_machine(config, params["org"], site_key, body, suffix="/recommend")

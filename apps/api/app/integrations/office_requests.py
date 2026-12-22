@@ -11,7 +11,7 @@ def enabled(settings, org, key):
     return key in settings.office_request_sites.get(org, [])
 
 
-def _call(settings, token, method, path, *, principal=None, **kwargs):
+def _call(settings, token, method, path, *, principal=None, resource="requests", **kwargs):
     def checked(response):
         if response.status_code in {401, 403, 404, 409, 422}:
             raise HTTPException(response.status_code, "Office rejected request")
@@ -31,10 +31,11 @@ def _call(settings, token, method, path, *, principal=None, **kwargs):
             if principal:
                 context = checked(client.get("auth/session-context"))
                 modules = context.get("modules")
+                required = {"sites"} if resource == "chatbots" else {"sites", "requests"}
                 if (context.get("org_id") != principal.org_id or context.get("sub") != principal.sub
-                        or not isinstance(modules, list) or not {"sites", "requests"}.issubset(modules)):
+                        or not isinstance(modules, list) or not required.issubset(modules)):
                     raise HTTPException(403, "Office session mismatch")
-            return checked(client.request(method, "requests/" + path, **kwargs))
+            return checked(client.request(method, resource + "/" + path, **kwargs))
     except (httpx.HTTPError, ValueError):
         raise HTTPException(502, "Office requests unavailable") from None
 
@@ -60,3 +61,19 @@ def user_call(settings, request, principal, key, method="GET", suffix="", **kwar
     _check_key(key)
     return _call(settings, extract_access_token(request, settings), method,
                  "site-" + key + suffix, principal=principal, **kwargs)
+
+
+def bot_machine(settings, org, key, body=None, *, suffix=""):
+    _check_key(key)
+    token = settings.office_request_tokens.get(org, {}).get(key, "")
+    if len(token.strip()) < 32:
+        raise HTTPException(503, "Bot unavailable")
+    return _call(settings, token, "POST" if body else "GET", "ingest/" + key + suffix,
+                 resource="chatbots", headers={"X-Request-Org": org},
+                 json=body.model_dump(mode="json") if body else None)
+
+
+def bot_admin(settings, request, principal, key, method="GET", suffix="", **kwargs):
+    _check_key(key)
+    return _call(settings, extract_access_token(request, settings), method,
+                 key + suffix, principal=principal, resource="chatbots", **kwargs)
