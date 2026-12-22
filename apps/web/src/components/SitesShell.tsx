@@ -27,6 +27,7 @@ import { Select } from '@/components/Select'
 import { TopbarAccount } from '@/components/TopbarAccount'
 import type { Site } from '@/lib/api'
 import {
+  chatbotUrl,
   pathWithinSite,
   remapPathToSite,
   siteAppPath,
@@ -267,7 +268,7 @@ export function SitesShell({
     ...sections.map(({ id, suffix, label, icon: Icon, match }) => ({
       id,
       label,
-      href: siteAppPath(siteKey, suffix),
+      href: id === 'conversations' ? chatbotUrl(siteKey) : siteAppPath(siteKey, suffix),
       active: match(within),
       icon: <Icon size={18} />,
     })),

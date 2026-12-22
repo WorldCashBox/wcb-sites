@@ -236,14 +236,11 @@ export async function apiFetch<T>(
     headers.set('Content-Type', 'application/json')
   }
   const officeProducts = path.startsWith('/office-products/')
-  const officeBots = /^\/office-chatbots\/[a-z0-9-]+\/(policy|preview)$/.test(path)
-  const devToken = officeBots || officeProducts ? null : getDevToken()
+  const devToken = officeProducts ? null : getDevToken()
   if (devToken) {
     headers.set('Authorization', `Bearer ${devToken}`)
   }
-  const url = officeBots
-    ? OFFICE_URL + '/api/v1/chatbots/' + path.slice('/office-chatbots/'.length)
-    : officeProducts
+  const url = officeProducts
     ? OFFICE_URL + '/api/v1/products' + (path === '/office-products/' ? '' : path.slice('/office-products'.length))
     : '/backend' + path
   const response = await fetch(url, {
@@ -251,7 +248,7 @@ export async function apiFetch<T>(
     headers,
     credentials: 'include',
   })
-  if ((officeProducts || officeBots) && response.status === 401) {
+  if (officeProducts && response.status === 401) {
     throw apiError(401, 'office_session', 'Обновите сессию Office и повторите запрос.', '')
   }
 
