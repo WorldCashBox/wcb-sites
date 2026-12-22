@@ -762,9 +762,22 @@ html[data-theme='dark'] .sites-site-switch__all {
   color: var(--ink-secondary);
 }
 
+.sites-chrome-bar__status.is-success {
+  color: #166534;
+}
+
 .sites-chrome-bar__error {
   font-size: 0.8125rem;
+  font-weight: 600;
   color: #991b1b;
+}
+
+html[data-theme='dark'] .sites-chrome-bar__status.is-success {
+  color: #86efac;
+}
+
+html[data-theme='dark'] .sites-chrome-bar__error {
+  color: #fca5a5;
 }
 
 .sites-chrome-bar__actions {

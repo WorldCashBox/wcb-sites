@@ -44,6 +44,23 @@ export type DeploymentState = {
 export const RELEASE_POLL_MS = 4000
 export const ACTIVE_RELEASE_STATUSES = new Set(['queued', 'delivering'])
 
+export function publishSuccessMessage(release: Pick<ReleaseRow, 'number' | 'status'>): string {
+  if (release.status === 'succeeded') {
+    return `Публикация #${release.number} доставлена.`
+  }
+  return `Публикация #${release.number}: ${humanStatus(release.status)}.`
+}
+
+export function publishFailureMessage(release: Pick<ReleaseRow, 'number' | 'status'>): string {
+  if (release.status === 'failed') {
+    return `Публикация #${release.number} завершилась с ошибкой доставки. Откройте «Подробнее», чтобы повторить.`
+  }
+  if (release.status === 'unknown') {
+    return `Публикация #${release.number} требует проверки. Откройте «Подробнее».`
+  }
+  return `Публикация #${release.number} не завершилась.`
+}
+
 /** Human-facing status for editors */
 export function humanStatus(status: string): string {
   switch (status) {

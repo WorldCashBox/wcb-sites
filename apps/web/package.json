@@ -9,7 +9,8 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test:hero-merge": "node --experimental-strip-types scripts/test-hero-merge.ts",
-    "test:promotion-payload": "node --experimental-strip-types scripts/test-promotion-payload.ts"
+    "test:promotion-payload": "node --experimental-strip-types scripts/test-promotion-payload.ts",
+    "test:publish": "node --experimental-strip-types scripts/test-publish.ts"
   },
   "dependencies": {
     "@wcb/ui": "file:./vendor/wcb-ui",

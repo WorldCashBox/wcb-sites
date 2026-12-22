@@ -1,6 +1,10 @@
 import { apiFetch } from '@/lib/api'
 import { siteApiPath } from '@/lib/site'
-import type { ReleaseRow } from '@/lib/releases'
+import {
+  ACTIVE_RELEASE_STATUSES,
+  RELEASE_POLL_MS,
+  type ReleaseRow,
+} from '@/lib/releases'
 
 type HomeEntry = {
   current_revision: { id: string; number: number } | null
@@ -79,6 +83,43 @@ export async function publishStream(
   if (stream === 'catalog') return publishCatalogStream(siteKey)
   if (stream === 'blog') return publishBlogStream(siteKey)
   return publishContentStream(siteKey)
+}
+
+function releaseListPath(stream: PublishStream): string {
+  if (stream === 'catalog') return '/catalog/releases'
+  if (stream === 'blog') return '/blog/releases'
+  return '/releases'
+}
+
+export async function waitForRelease(
+  siteKey: string,
+  stream: PublishStream,
+  releaseId: string,
+  timeoutMs = 60_000,
+): Promise<ReleaseRow> {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    const releases = await apiFetch<ReleaseRow[]>(
+      siteApiPath(siteKey, releaseListPath(stream)),
+    )
+    const current = releases.find((release) => release.id === releaseId)
+    if (current && !ACTIVE_RELEASE_STATUSES.has(current.status)) {
+      return current
+    }
+    await new Promise((resolve) => setTimeout(resolve, RELEASE_POLL_MS))
+  }
+  throw new Error(
+    'Публикация создана, но доставка ещё не завершилась. Откройте «Подробнее» и проверьте статус.',
+  )
+}
+
+export async function publishAndWait(
+  siteKey: string,
+  stream: PublishStream,
+): Promise<ReleaseRow> {
+  const created = await publishStream(siteKey, stream)
+  if (!ACTIVE_RELEASE_STATUSES.has(created.status)) return created
+  return waitForRelease(siteKey, stream, created.id)
 }
 
 export function publishConfirmMessage(stream: PublishStream): string {

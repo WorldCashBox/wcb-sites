@@ -11,10 +11,14 @@ import {
 import Link from 'next/link'
 import { useActiveSite } from '@/components/ActiveSite'
 import type { ApiError } from '@/lib/api'
+import {
+  publishFailureMessage,
+  publishSuccessMessage,
+} from '@/lib/releases'
 import { siteAppPath } from '@/lib/site'
 import {
+  publishAndWait,
   publishConfirmMessage,
-  publishStream,
   type PublishStream,
 } from '@/lib/publish'
 
@@ -78,6 +82,7 @@ export function EditorChromeBar() {
   const [publishing, setPublishing] = useState(false)
   const [previewing, setPreviewing] = useState(false)
   const [error, setError] = useState<ReactNode>('')
+  const [notice, setNotice] = useState('')
 
   const state = chrome?.state
   if (!state || state.publishPlacement === 'inline') return null
@@ -87,15 +92,23 @@ export function EditorChromeBar() {
     if (!window.confirm(publishConfirmMessage(state.stream))) return
     setPublishing(true)
     setError('')
+    setNotice('')
     try {
       if (state.dirty) {
         const ok = await state.onSave()
         if (!ok) {
-          setError('Сначала сохраните черновик.')
+          setError(
+            'Не удалось сохранить черновик. Исправьте ошибку в форме и опубликуйте снова.',
+          )
           return
         }
       }
-      await publishStream(siteKey, state.stream)
+      const release = await publishAndWait(siteKey, state.stream)
+      if (release.status === 'succeeded') {
+        setNotice(publishSuccessMessage(release))
+      } else {
+        setError(publishFailureMessage(release))
+      }
     } catch (err) {
       setError(formatPublishError(err, siteKey))
     } finally {
@@ -107,6 +120,7 @@ export function EditorChromeBar() {
     if (!state?.onPreview || publishing || previewing) return
     setPreviewing(true)
     setError('')
+    setNotice('')
     try {
       await state.onPreview()
     } catch (err) {
@@ -118,24 +132,35 @@ export function EditorChromeBar() {
     }
   }
 
-  const status = state.autoSave
-    ? state.busy
-      ? 'Сохранение изменений…'
-      : state.dirty
-        ? 'Изменения сохраняются автоматически'
-        : state.saved
-          ? 'Изменения сохранены'
-          : null
-    : state.dirty
-      ? 'Есть несохранённые изменения'
-      : state.saved
-        ? 'Черновик сохранён'
-        : null
+  const status = publishing
+    ? publishingLabel(state.stream)
+    : notice && !state.dirty
+      ? notice
+      : state.autoSave
+        ? state.busy
+          ? 'Сохранение изменений…'
+          : state.dirty
+            ? 'Изменения сохраняются автоматически'
+            : state.saved
+              ? 'Изменения сохранены'
+              : null
+        : state.dirty
+          ? 'Есть несохранённые изменения'
+          : state.saved
+            ? 'Черновик сохранён'
+            : null
   const actionsBusy = state.busy || publishing || previewing
 
   return (
     <div className="sites-chrome-bar">
-      {status ? <span className="sites-chrome-bar__status">{status}</span> : null}
+      {status ? (
+        <span
+          className={`sites-chrome-bar__status${notice && !publishing ? ' is-success' : ''}`}
+          role="status"
+        >
+          {status}
+        </span>
+      ) : null}
       {error ? (
         <span className="sites-chrome-bar__error" role="alert">
           {error}
@@ -178,9 +203,30 @@ export function EditorChromeBar() {
   )
 }
 
+function publishingLabel(stream: PublishStream): string {
+  if (stream === 'catalog') return 'Публикуем каталог…'
+  if (stream === 'blog') return 'Публикуем блог…'
+  return 'Публикуем главную и акции…'
+}
+
 function formatPublishError(error: unknown, siteKey: string) {
-  const err = error as Error & { body?: ApiError }
+  const err = error as Error & { status?: number; body?: ApiError }
   const apiError = err.body?.error
+  if (err.status === 403) {
+    return 'Недостаточно прав для публикации.'
+  }
+  if (apiError?.code === 'revision_schema_mismatch') {
+    return 'Черновик больше не проходит проверку. Откройте главную и акции, сохраните их заново и повторите публикацию.'
+  }
+  if (apiError?.code === 'media_reference_not_ready') {
+    return 'Не удалось опубликовать: у главной или акции нет готового изображения.'
+  }
+  if (apiError?.code === 'deployment_conflict') {
+    return 'Пока шла публикация, на сайте уже появилась другая версия. Обновите страницу и повторите.'
+  }
+  if (apiError?.code === 'schema_validation_failed') {
+    return 'Не удалось опубликовать: черновик не проходит проверку.'
+  }
   if (apiError?.code === 'catalog_taxonomy_mismatch') {
     const details = apiError.details
     const products = details?.products || []

@@ -86,7 +86,11 @@ export function preparePromotionPayload(
 
 export function promotionSaveError(message: string, fields?: Array<{ path: string; message: string }>): string {
   const field = fields?.[0]
-  if (!field) return message
+  if (!field) {
+    return message === 'Payload failed schema validation'
+      ? 'Не удалось сохранить: проверьте заголовок, описание, бейдж, даты и изображение.'
+      : message
+  }
   const label = FIELD_LABEL[field.path] || field.path
   if (field.path === 'badge' || field.message.includes('non-empty')) {
     return `Не удалось сохранить: заполните ${label}.`

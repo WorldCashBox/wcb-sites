@@ -40,3 +40,8 @@ assert.equal(
   ]),
   'Не удалось сохранить: заполните бейдж.',
 )
+
+assert.equal(
+  promotionSaveError('Payload failed schema validation'),
+  'Не удалось сохранить: проверьте заголовок, описание, бейдж, даты и изображение.',
+)
