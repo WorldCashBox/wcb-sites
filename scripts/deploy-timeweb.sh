@@ -42,6 +42,25 @@ p.write_text(s)
 PY
 compose=(docker compose --env-file /etc/wcb/sites.env -f "$app/compose.production.yml")
 "${compose[@]}" config --quiet
+# Check the production request routes before replacing the running API.
+"${compose[@]}" run --rm --no-deps -T api python - <<'PYINTAKE'
+from app.config import get_settings
+from app.integrations.office_requests import enabled, _call
+from fastapi import HTTPException
+s = get_settings()
+for site in ("evobox", "worldcashbox"):
+    token = s.office_request_tokens.get("wcb", {}).get(site, "")
+    if not enabled(s, "wcb", site) or len(token.strip()) < 32 or not s.site_ingest_tokens.get("wcb", {}).get(site):
+        raise SystemExit("Missing request route: " + site)
+    try:
+        _call(s, token, "POST", "ingest/" + site, headers={"X-Request-Org": "wcb"}, json={})
+    except HTTPException as error:
+        if error.status_code != 422:
+            raise SystemExit("Office intake unavailable: " + site) from None
+    else:
+        raise SystemExit("Expected empty body rejection: " + site)
+    print("Office request route verified:", site)
+PYINTAKE
 "${compose[@]}" run --rm --no-deps migrate
 "${compose[@]}" run --rm --no-deps worker python -m app.worker --check
 "${compose[@]}" up -d --no-deps --force-recreate api worker

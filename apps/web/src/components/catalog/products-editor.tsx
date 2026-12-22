@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { SourcePicker } from './source-picker'
+import { CatalogTable } from './CatalogTable'
 import { OfficeCatalog, fetchBindings, type Bindings } from './OfficeCatalog'
 import { ApiError, apiFetch } from '@/lib/api'
 import { CatalogProgress } from '@/components/CatalogProgress'
@@ -295,7 +296,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
   const [controls, setControls] = useState<Record<string, Control>>({})
   const [canLink, setCanLink] = useState(false)
   const [bindings, setBindings] = useState<Bindings | null>(null)
-  const [officeDialog, setOfficeDialog] = useState<{productId?: string; revision?: string} | null>(null)
+  const [officeDialog, setOfficeDialog] = useState<{productId?: string; revision?: string; directoryId?: string; create?: boolean} | null>(null)
   const [trashOpen, setTrashOpen] = useState(false)
   const pendingIds = useMemo(() => new Set(Object.entries(controls)
     .filter(([, state]) => !state.archived && (state.mode ?? defaultMode) === 'review' && Object.keys(state.pending ?? {}).length)
@@ -383,6 +384,17 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
     priceInputRef.current?.select()
   }, [editingPriceId])
 
+  const directoryId = searchParams.get('fromOffice')
+  const openedId = useRef('')
+  useEffect(() => {
+    if (!directoryId || !bindings?.can_edit || catalogLoadState !== 'ready' || selectedParam) return
+    const key = siteKey + ':' + directoryId
+    if (openedId.current === key) return
+    openedId.current = key
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(directoryId)) return
+    setOfficeDialog({directoryId})
+    router.replace(siteAppPath(siteKey, '/products'), {scroll: false})
+  }, [bindings, catalogLoadState, directoryId, router, selectedParam, siteKey])
   const dirty = JSON.stringify(form) !== JSON.stringify(baseline)
   const validationMessage = dirty ? productValidationMessage(form) : ''
 
@@ -1440,7 +1452,8 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
   return (
     <Panel>
       {officeDialog && bindings && <OfficeCatalog siteKey={siteKey} bindings={bindings}
-        {...officeDialog} categories={categoryOptions}
+        {...officeDialog} categories={categoryOptions} photos={photoOptions}
+        linkedCodes={Object.values(controls).flatMap(c => c.source_card?.site_key === 'worldcashbox' ? [c.source_card.product_id] : [])}
         onClose={() => {
           setOfficeDialog(null)
           void fetchBindings(siteKey, site.org_id).then(setBindings)
@@ -1524,14 +1537,17 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
             Карточки
           </button>
         </div> : null}
-        {!visibilityOnly ? <button
-          type="button"
-          className="btn btn-primary"
-          onClick={(event) => createDraft(event.currentTarget)}
-          disabled={busy || catalogLoadState !== 'ready'}
-        >
-          Новый товар
-        </button> : null}
+        {!visibilityOnly && <div className={styles.addActions}>
+          {bindings?.can_edit && <button className="btn btn-primary" type="button"
+            disabled={busy || dirty || publishing || !!inlineSavingId} onClick={() => setOfficeDialog({})}>
+            Добавить из Office
+          </button>}
+          <button type="button" className="btn btn-ghost"
+            onClick={event => bindings?.can_edit ? setOfficeDialog({create: true}) : createDraft(event.currentTarget)}
+            disabled={busy || dirty || publishing || !!inlineSavingId || catalogLoadState !== 'ready'}>
+            {bindings?.can_edit ? 'Новый товар в Office' : 'Новый товар'}
+          </button>
+        </div>}
       </div>
 
       {message && !drawerOpen ? <StatusBanner tone={tone}>{message}</StatusBanner> : null}
@@ -1586,14 +1602,14 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
               : formatProductCount(filtered.length)}
         </span>
         <div className={styles.publishControls}>
-          {bindings?.can_edit && <button className="btn btn-ghost" type="button"
-            disabled={busy || dirty || publishing || !!inlineSavingId} onClick={() => setOfficeDialog({})}>
-            Товары организации
-          </button>}
           {!visibilityOnly && <button className="btn btn-ghost" type="button"
             disabled={busy || dirty || publishing}
             onClick={() => router.push(siteAppPath(siteKey, '/products?view=placements'))}>
             Размещения
+          </button>}
+          {bindings?.can_edit && !visibilityOnly && <button type="button" className="btn btn-ghost"
+            disabled={busy || dirty || publishing || !!inlineSavingId} onClick={event => createDraft(event.currentTarget)}>
+            Создать только на сайте
           </button>}
           {!visibilityOnly && <button className="btn btn-ghost" type="button" aria-expanded={trashOpen}
             onClick={() => setTrashOpen(!trashOpen)}>Корзина ({trash.length})</button>}
@@ -1751,9 +1767,9 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
             <button
               type="button"
               className="btn btn-primary"
-              onClick={(event) => createDraft(event.currentTarget)}
+              onClick={(event) => bindings?.can_edit ? setOfficeDialog({create: true}) : createDraft(event.currentTarget)}
             >
-              Новый товар
+              {bindings?.can_edit ? "Новый товар в Office" : "Новый товар"}
             </button>
           ) : null}
         </div>
@@ -1765,10 +1781,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
           aria-label="Товары в таблице"
           tabIndex={0}
         >
-          <table className={styles.table}>
-            <thead>
-              <tr>
-                <th scope="col" className={styles.checkboxColumn}>
+          <CatalogTable selection={
                   <OfficeCheckbox
                     checked={allFilteredSelected}
                     indeterminate={someFilteredSelected}
@@ -1776,15 +1789,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
                     disabled={busy || filteredProductIds.length === 0}
                     aria-label="Выбрать все результаты"
                   />
-                </th>
-                <th scope="col">Товар</th>
-                <th scope="col">Категория</th>
-                <th scope="col">Цена</th>
-                <th scope="col">Видимость</th>
-                {!visibilityOnly ? <th scope="col" className={styles.arrowColumn} aria-label="Открыть карточку" /> : null}
-              </tr>
-            </thead>
-            <tbody>
+          } openColumn={!visibilityOnly}>
               {visibleEntries.map((item, offset) => {
                 const position = visiblePage * PAGE_SIZE + offset
                 const payload = item.current_revision?.payload
@@ -1961,8 +1966,7 @@ export function ProductsEditor({ visibilityOnly = false }: { visibilityOnly?: bo
                   </tr>
                 )
               })}
-            </tbody>
-          </table>
+          </CatalogTable>
         </div>
       ) : (
         <div ref={productListRef} className={styles.cardGrid}>

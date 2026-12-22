@@ -11,15 +11,13 @@ import {
 } from '@/lib/releases'
 import { useActiveSite } from '@/components/ActiveSite'
 import { HubIntegrationPanel } from '@/components/HubIntegrationPanel'
-import { EvoboxOverview } from './EvoboxOverview'
+import { SiteOverview } from './SiteOverview'
 import { siteApiPath, siteAppPath } from '@/lib/site'
 
 type OverviewState = {
-  products: number
   promotions: number
   articles: number
   contentSync: string | null
-  catalogSync: string | null
   blogSync: string | null
 }
 
@@ -35,7 +33,7 @@ async function optionalDeployment(siteKey: string, path: string) {
 
 export default function OverviewPage() {
   const { siteKey } = useActiveSite()
-  return siteKey === 'evobox' ? <EvoboxOverview /> : <ContentOverview key={siteKey} />
+  return <SiteOverview>{siteKey !== 'evobox' && <ContentOverview />}</SiteOverview>
 }
 
 function ContentOverview() {
@@ -49,26 +47,20 @@ function ContentOverview() {
       setState('loading')
       try {
         const [
-          products,
           promotions,
           articles,
           contentDeploy,
-          catalogDeploy,
           blogDeploy,
         ] = await Promise.all([
-          apiFetch<unknown[]>(siteApiPath(siteKey, '/products')),
           apiFetch<unknown[]>(siteApiPath(siteKey, '/promotions')),
           apiFetch<unknown[]>(siteApiPath(siteKey, '/articles')),
           optionalDeployment(siteKey, '/deployment'),
-          optionalDeployment(siteKey, '/catalog/deployment'),
           optionalDeployment(siteKey, '/blog/deployment'),
         ])
         setData({
-          products: products.length,
           promotions: promotions.length,
           articles: articles.length,
           contentSync: contentDeploy?.sync_state ?? null,
-          catalogSync: catalogDeploy?.sync_state ?? null,
           blogSync: blogDeploy?.sync_state ?? null,
         })
         setState('ready')
@@ -94,25 +86,6 @@ function ContentOverview() {
       {state === 'ready' && data && (
         <>
           <div className="sites-overview-grid">
-            <Panel title="Каталог" headingId="overview-catalog">
-              <p className="sites-overview-stat">{data.products}</p>
-              <p className="muted">товаров в черновиках</p>
-              <ActionRow>
-                <Link
-                  className="btn btn-primary"
-                  href={siteAppPath(siteKey, '/products')}
-                >
-                  Открыть товары
-                </Link>
-                <Link
-                  className="btn"
-                  href={siteAppPath(siteKey, '/products/categories')}
-                >
-                  Категории
-                </Link>
-              </ActionRow>
-            </Panel>
-
             <Panel title="Акции" headingId="overview-promos">
               <p className="sites-overview-stat">{data.promotions}</p>
               <p className="muted">активных карточек</p>
@@ -138,36 +111,29 @@ function ContentOverview() {
                 </Link>
               </ActionRow>
             </Panel>
-
-            <Panel title="Публикация" headingId="overview-publish">
-              {data.contentSync ? (
-                <StatusBanner tone={syncTone(data.contentSync)}>
-                  Сайт: {humanSync(data.contentSync)}
-                </StatusBanner>
-              ) : null}
-              {data.catalogSync ? (
-                <StatusBanner tone={syncTone(data.catalogSync)}>
-                  Каталог: {humanSync(data.catalogSync)}
-                </StatusBanner>
-              ) : null}
-              {data.blogSync ? (
-                <StatusBanner tone={syncTone(data.blogSync)}>
-                  Блог: {humanSync(data.blogSync)}
-                </StatusBanner>
-              ) : null}
-              <ActionRow>
-                <Link
-                  className="btn btn-primary"
-                  href={siteAppPath(siteKey, '/publish')}
-                >
-                  Опубликовать
-                </Link>
-              </ActionRow>
-            </Panel>
-
-            <HubIntegrationPanel headingId="overview-hub" compact />
           </div>
+          <Panel title="Публикация" headingId="overview-publish">
+            {data.contentSync ? (
+              <StatusBanner tone={syncTone(data.contentSync)}>
+                Сайт: {humanSync(data.contentSync)}
+              </StatusBanner>
+            ) : null}
+            {data.blogSync ? (
+              <StatusBanner tone={syncTone(data.blogSync)}>
+                Блог: {humanSync(data.blogSync)}
+              </StatusBanner>
+            ) : null}
+            <ActionRow>
+              <Link
+                className="btn btn-primary"
+                href={siteAppPath(siteKey, '/publish')}
+              >
+                Опубликовать
+              </Link>
+            </ActionRow>
+          </Panel>
 
+          <HubIntegrationPanel headingId="overview-hub" compact />
           <Panel title="Быстрые действия" headingId="overview-actions">
             <ActionRow>
               <Link className="btn" href={siteAppPath(siteKey, '/home')}>

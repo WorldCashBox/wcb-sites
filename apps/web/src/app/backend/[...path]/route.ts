@@ -31,9 +31,7 @@ async function proxy(request: NextRequest, path: string[]) {
   const upstream = await fetch(target, init)
   const body = await upstream.arrayBuffer()
   const responseHeaders = new Headers()
-  if (upstream.headers.get('cache-control')?.includes('no-store')) {
-    responseHeaders.set('cache-control', 'private, no-store')
-  }
+  if (upstream.headers.get('cache-control')?.includes('no-store')) responseHeaders.set('cache-control', 'private, no-store')
   const upstreamRequestId = upstream.headers.get('x-request-id')
   if (upstreamRequestId) responseHeaders.set('x-request-id', upstreamRequestId)
   const upstreamContentType = upstream.headers.get('content-type')
@@ -70,13 +68,8 @@ export async function POST(request: NextRequest, context: RouteContext) {
   return proxy(request, path)
 }
 
-export async function PATCH(request: NextRequest, context: RouteContext) {
-  const { path } = await context.params
-  if (!/^api\/v1\/sites\/[a-z0-9-]+\/leads\/[a-f0-9-]{36}$/i.test(path.join('/'))) {
-    return new NextResponse(null, { status: 405 })
-  }
-  return proxy(request, path)
-}
+export const PATCH = POST
+export const PUT = POST
 
 export async function OPTIONS(request: NextRequest, context: RouteContext) {
   const { path } = await context.params

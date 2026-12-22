@@ -9,15 +9,15 @@ export const states = [
 ]
 
 export type Lead = {
-  id: string
   revision?: number
+  id: string
   status: string
   created_at: string
   payload: {
     name: string; city: string; phone: string; email?: string; comment?: string
     formType: keyof typeof forms
     productName?: string; productSlug?: string; serviceTopic?: string; sourcePage?: string
-    emailOk?: boolean; crmOk?: boolean; conversationId?: string; pageSeconds?: number
+    pageSeconds?: number; emailOk?: boolean; crmOk?: boolean; conversationId?: string
   }
 }
 
@@ -33,4 +33,8 @@ export function shortDate(value: string) {
   return new Date(value).toLocaleString('ru-RU', {
     day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
   })
+}
+
+export function botInitial(siteKey: string, name: string) {
+  return siteKey === 'evobox' ? 'Э' : Array.from(name.trim())[0]?.toUpperCase() || '?'
 }

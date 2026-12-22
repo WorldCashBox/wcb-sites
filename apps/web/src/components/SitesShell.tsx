@@ -156,7 +156,6 @@ const TITLES: Array<{
   {
     match: (path) => path === '/',
     title: 'Обзор',
-    lead: 'Состояние сайта и быстрые действия',
   },
   {
     match: (path) => path.startsWith('/home'),
@@ -347,7 +346,7 @@ export function SitesShell({
       topbarEnd={<TopbarAccount />}
       linkComponent={SoftLink}
     >
-      {meta.lead && !(siteKey === 'evobox' && within === '/') ? <p className="page-lead">{meta.lead}</p> : null}
+      {meta.lead ? <p className="page-lead">{meta.lead}</p> : null}
       {children}
     </AppShell>
   )

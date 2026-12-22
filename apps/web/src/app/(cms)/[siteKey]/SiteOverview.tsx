@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { useActiveSite } from '@/components/ActiveSite'
 import { IconCatalog, IconArticles, IconPublish, IconChat } from '@/components/SitesIcons'
 import { useSiteResource } from '@/components/useSiteResource'
-import { leadTitle, shortDate, states, type InboxPage, type Profile } from '@/lib/inbox'
+import { botInitial, leadTitle, shortDate, states, type InboxPage, type Profile } from '@/lib/inbox'
 import { type DeploymentState, humanSync } from '@/lib/releases'
 import { type TaxonomyPayload } from '@/lib/slug'
 import { siteAppPath } from '@/lib/site'
@@ -62,7 +62,7 @@ function Bot() {
       {!profile ? <Pending {...bot} /> : (
         <>
           <div className={s.speech}>
-            <span aria-hidden="true">Э</span>
+            <span aria-hidden="true">{botInitial(siteKey, profile.name)}</span>
             <div><strong>{profile.name || 'Имя не задано'}</strong>
               <p className={s.excerpt}>{profile.welcome || 'Добавьте приветствие в настройках.'}</p>
             </div>
@@ -123,7 +123,7 @@ function Catalog() {
       )}
       <div className={s.publish}>
         <div className={s.row}>
-          <h2><IconPublish /> Публикация</h2>
+          <h2><IconPublish /> Публикация каталога</h2>
           <Link href={siteAppPath(siteKey, '/publish')}>Открыть →</Link>
         </div>
         {!deployed ? <Pending {...release} /> : !deployed.desired ? <p className="sites-meta">Выпусков пока нет.</p> :
@@ -138,8 +138,8 @@ function Catalog() {
   )
 }
 
-export function EvoboxOverview() {
-  const { site } = useActiveSite()
+export function SiteOverview({ children }: { children?: React.ReactNode }) {
+  const { site, siteKey } = useActiveSite()
   const url = storefrontUrl(site.origins.production, '/')
   const [version, refresh] = useState(0)
   return (
@@ -151,8 +151,8 @@ export function EvoboxOverview() {
         </div>
         <button className="btn" onClick={() => refresh(v => v + 1)}>Обновить</button>
       </div>
-      <div className={s.columns} key={version}>
-        <div className={s.stack}><RecentLeads /><Bot /></div>
+      <div className={s.columns} key={siteKey + ':' + version}>
+        <div className={s.stack}><RecentLeads /><Bot />{children}</div>
         <Catalog />
       </div>
     </div>

@@ -13,6 +13,7 @@ import styles from './leads.module.css'
 const sourceNames: Record<string, string> = {
   '/': 'Главная', '/services': 'Услуги', '/catalog': 'Каталог',
   '/services/ts-piot': 'Подключение и настройка ТС ПИоТ',
+  '/blog': 'Блог', '/promotions': 'Акции', '/about': 'О компании', '/spisokuslug': 'Услуги',
   '/contacts': 'Контакты', '/offers': 'Акции',
 }
 
@@ -21,11 +22,11 @@ function LeadCard({ row, saving, onChange }: {
   saving: boolean
   onChange: (value: string) => void
 }) {
-  const { siteKey, site } = useActiveSite()
+  const { site } = useActiveSite()
   const p = row.payload
   const source = storefrontUrl(site.origins.production, p.sourcePage)
   const path = source?.pathname.replace(/\/$/, '') || '/'
-  const pageName = siteKey === 'evobox' && source ? sourceNames[path] : undefined
+  const pageName = source ? sourceNames[path] : undefined
   const phone = p.phone.replace(/[^\d+]/g, '')
   return (
     <article className={styles.card}>
@@ -62,7 +63,9 @@ function LeadCard({ row, saving, onChange }: {
       </div>
       <footer className={styles.footer}>
         <span>{row.revision ? 'Заявка Office' : 'Сохранено в CMS'}</span>
-        {p.pageSeconds != null && p.pageSeconds < 3 && <span className={styles.failed}>Возможный спам · форма заполнена менее чем за 3 секунды</span>}
+        {p.pageSeconds != null && <span className={p.pageSeconds < 3 ? styles.failed : undefined}>
+          {p.pageSeconds < 3 && 'Возможный спам · '}До отправки с загрузки страницы — {p.pageSeconds} с
+        </span>}
         {p.emailOk && <span>Письмо отправлено</span>}
         {p.crmOk && <span>Передано в СБИС</span>}
         {(p.emailOk === false || p.crmOk === false) && (
@@ -107,7 +110,7 @@ function Inbox({ path }: { path: string }) {
     setError('')
     apiFetch<InboxPage>(path + '?offset=' + offset, { cache: 'no-store' })
       .then(data => { if (active) setPage(data) })
-      .catch(() => { if (active) setError('Не удалось получить заявки. Проверьте доступ к заявкам и обновите страницу.') })
+      .catch(() => { if (active) setError('Не удалось получить заявки. Проверьте доступ к заявкам.') })
     return () => { active = false }
   }, [path, offset, version])
 
@@ -119,8 +122,11 @@ function Inbox({ path }: { path: string }) {
         method: 'PATCH', body: JSON.stringify({ previous: row.status, status, revision: row.revision }),
       })
       refresh(v => v + 1)
-    } catch {
-      setError('Статус не сохранён. Обновите список и повторите попытку.')
+    } catch (error) {
+      const code = (error as { status?: number }).status
+      setError(code === 409 ? 'Статус уже изменился. Обновите список.'
+        : code === 403 ? 'Для смены статуса нужен доступ к заявкам.'
+        : 'Не удалось сохранить статус. Повторите попытку.')
     } finally {
       setSaving(false)
     }

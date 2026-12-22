@@ -6,7 +6,7 @@ import { useActiveSite } from '@/components/ActiveSite'
 import { IconChat, IconSettings } from '@/components/SitesIcons'
 import { useSiteResource } from '@/components/useSiteResource'
 import { apiFetch } from '@/lib/api'
-import { type Profile, shortDate } from '@/lib/inbox'
+import { botInitial, type Profile, shortDate } from '@/lib/inbox'
 import { siteApiPath } from '@/lib/site'
 import { storefrontUrl } from '@/lib/storefront'
 import s from './chat.module.css'
@@ -113,7 +113,7 @@ function Workspace({ showHistory }: { showHistory: boolean }) {
               <h2>Предпросмотр</h2>
               <div className={s.widget}>
                 <div className={s.widgetHead}>
-                  <b>{siteKey === 'evobox' ? 'Э' : form.name.trim().slice(0, 1) || '?'}</b>
+                  <b>{botInitial(siteKey, form.name)}</b>
                   <div><strong>{form.name.trim() || 'Имя бота'}</strong><small>Ассистент {site.name}</small></div>
                 </div>
                 <div className={s.widgetBody}>

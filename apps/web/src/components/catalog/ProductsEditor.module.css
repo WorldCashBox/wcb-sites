@@ -1,5 +1,5 @@
 .officeCatalog {
-  width: min(42rem, 95vw);
+  width: min(60rem, 95vw);
   max-height: 90dvh;
   margin: auto;
   padding: clamp(1rem, 3vw, 1.65rem);
@@ -1082,3 +1082,15 @@ html[data-theme='dark'] .addFeature {
   flex-wrap: wrap;
 }
 .controlRow > span { flex: 1 1 200px; }
+
+.officeCatalog .tableScroll { min-width: 0; max-height: 51dvh; }
+.officeCatalog .table { min-width: 34rem; }
+.officeCatalog .table th:nth-child(2) { width: 18%; }
+.officeCatalog .table th:nth-child(4) { width: 23%; }
+.officeCatalog .table td { overflow-wrap: anywhere; }
+.officeCatalog .table th { position: sticky; top: 0; }
+
+.addActions { display: flex; flex-wrap: wrap; gap: .4rem; }
+@media (max-width: 1540px) {
+  .toolbar .addActions { grid-column: 1 / -1; justify-content: flex-end; }
+}
