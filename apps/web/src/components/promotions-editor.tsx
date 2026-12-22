@@ -5,21 +5,13 @@ import { ApiError, apiFetch } from '@/lib/api'
 import { useActiveSite } from '@/components/ActiveSite'
 import { siteApiPath } from '@/lib/site'
 import { ActionRow, Field, Panel, StatusBanner } from '@/components/ui'
-import { MediaPicker, type MediaRef } from '@/components/media-picker'
+import { MediaPicker } from '@/components/media-picker'
 import { useEditorChrome } from '@/components/EditorChrome'
-
-type PromotionPayload = {
-  id: number
-  title: string
-  description: string
-  date: string
-  validUntil: string
-  badge: string
-  image: string
-  productName: string
-  order: number
-  media: MediaRef | null
-}
+import {
+  preparePromotionPayload,
+  promotionSaveError,
+  type PromotionPayload,
+} from '@/lib/promotion-payload'
 
 type Revision = { id: string; number: number; payload: PromotionPayload }
 type Entry = {
@@ -149,9 +141,10 @@ export function PromotionsEditor() {
 
   async function saveDraft() {
     if (busy) return false
-    if (!form.media) {
+    const prepared = preparePromotionPayload(form)
+    if ('error' in prepared) {
       setTone('error')
-      setMessage('Чтобы сохранить, выберите изображение.')
+      setMessage(prepared.error)
       return false
     }
     setBusy(true)
@@ -164,7 +157,7 @@ export function PromotionsEditor() {
         method: 'POST',
         body: JSON.stringify({
           base_revision_id: entry?.current_revision?.id || null,
-          payload: form,
+          payload: prepared.payload,
         }),
       })
       await load(form.id)
@@ -196,7 +189,14 @@ export function PromotionsEditor() {
         }
       } else {
         setTone('error')
-        setMessage(err.body?.error?.message || err.message)
+        setMessage(
+          err.body?.error?.code === 'schema_validation_failed'
+            ? promotionSaveError(
+                err.body.error.message,
+                err.body.error.details?.fields,
+              )
+            : err.body?.error?.message || err.message,
+        )
       }
       return false
     } finally {

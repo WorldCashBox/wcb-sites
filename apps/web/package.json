@@ -8,7 +8,8 @@
     "start": "next start -p 3010",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test:hero-merge": "node --experimental-strip-types scripts/test-hero-merge.ts"
+    "test:hero-merge": "node --experimental-strip-types scripts/test-hero-merge.ts",
+    "test:promotion-payload": "node --experimental-strip-types scripts/test-promotion-payload.ts"
   },
   "dependencies": {
     "@wcb/ui": "file:./vendor/wcb-ui",
