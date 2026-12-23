@@ -36,6 +36,7 @@ export type EntryResponse = {
 }
 
 export type Site = {
+  office_requests?: boolean
   id: string
   org_id: string
   site_key: string

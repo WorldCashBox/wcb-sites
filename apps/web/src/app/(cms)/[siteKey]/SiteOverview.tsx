@@ -6,7 +6,7 @@ import { useSiteResource } from '@/components/useSiteResource'
 import { botInitial, leadTitle, shortDate, states, type InboxPage, type Profile } from '@/lib/inbox'
 import { type DeploymentState, humanSync } from '@/lib/releases'
 import { type TaxonomyPayload } from '@/lib/slug'
-import { chatbotUrl, siteAppPath } from '@/lib/site'
+import { chatbotUrl, requestsUrl, siteAppPath } from '@/lib/site'
 import { storefrontUrl } from '@/lib/storefront'
 import s from './overview.module.css'
 
@@ -20,19 +20,20 @@ function Pending({ error, reload }: { error?: string; reload: () => void }) {
 }
 
 function RecentLeads() {
-  const { siteKey } = useActiveSite()
+  const { siteKey, site } = useActiveSite()
   const leads = useSiteResource<InboxPage>('/leads?offset=0')
-  const url = siteAppPath(siteKey, '/leads')
+  const url = (id?: string) => site.office_requests ? requestsUrl(siteKey, id)
+    : siteAppPath(siteKey, '/leads') + (id ? '?id=' + encodeURIComponent(id) : '')
   return (
     <section className={s.panel}>
       <div className={s.row}>
         <h2><IconArticles /> Последние заявки</h2>
-        <Link href={url}>Все заявки →</Link>
+        <a href={url()}>Все заявки →</a>
       </div>
       {!leads.data ? <Pending {...leads} /> : !leads.data.items.length ?
         <p className="sites-meta">Здесь появятся обращения из форм на сайте.</p> :
         leads.data.items.slice(0, 3).map(lead => (
-          <Link className={s.lead} href={url + '?id=' + encodeURIComponent(lead.id)} key={lead.id}>
+          <a className={s.lead} href={url(lead.id)} key={lead.id}>
             <div className={s.row}>
               <span className={lead.status === 'new' ? s.fresh : 'sites-meta'}>
                 {states.find(state => state.value === lead.status)?.label}
@@ -41,8 +42,8 @@ function RecentLeads() {
             </div>
             <strong>{leadTitle(lead.payload)}</strong>
             <span className={s.excerpt}>{lead.payload.comment || 'Без комментария'}</span>
-            <span className="sites-meta">{[lead.payload.name, lead.payload.city].filter(Boolean).join(' · ')}</span>
-          </Link>
+            <span className="sites-meta">{[lead.payload.name, lead.payload.city].filter(Boolean).join(', ')}</span>
+          </a>
         ))}
     </section>
   )

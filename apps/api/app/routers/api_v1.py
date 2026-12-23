@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.config import Settings
+from app.integrations import office_requests
 from app.routers.catalog_control import router as control_router
 from app.routers.leads import router as leads_router
 from app.routers.chatbots import router as chatbots_router
@@ -239,8 +240,14 @@ def _error_response(
 def list_sites(
     principal: Principal = Depends(require_read),
     service: SitesService = Depends(sites_service),
+    settings: Settings = Depends(settings_dep),
 ):
-    return service.list_sites(principal.org_id)
+    return [
+        SiteOut.model_validate(site).model_copy(update={
+            "office_requests": office_requests.enabled(settings, principal.org_id, site.site_key)
+        })
+        for site in service.list_sites(principal.org_id)
+    ]
 
 
 @router.post("/registry/reconcile", response_model=RegistryReconcileOut)

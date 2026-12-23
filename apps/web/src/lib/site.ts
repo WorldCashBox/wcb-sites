@@ -78,3 +78,11 @@ export function chatbotUrl(siteKey: string, history = false, conversation?: stri
   if (conversation) url.searchParams.set('conversation', conversation)
   return url.href
 }
+
+export function requestsUrl(siteKey: string, inquiry?: string | null): string {
+  const office = process.env.NEXT_PUBLIC_OFFICE_URL || 'https://office.worldcashbox.ru'
+  const url = new URL('/requests', office)
+  url.searchParams.set('site', siteKey)
+  if (inquiry) url.searchParams.set('inquiry', inquiry)
+  return url.href
+}

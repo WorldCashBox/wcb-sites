@@ -26,7 +26,7 @@ export type Profile = { name: string; welcome: string; history_enabled: boolean;
 
 export function leadTitle(p: Lead['payload']) {
   return [forms[p.formType] || 'Заявка', p.productName || p.productSlug, p.serviceTopic]
-    .filter(Boolean).join(' · ')
+    .filter(Boolean).join(' — ')
 }
 
 export function shortDate(value: string) {

@@ -6,7 +6,7 @@ import { leadTitle, shortDate, states, type Lead, type InboxPage } from '@/lib/i
 import { useActiveSite } from '@/components/ActiveSite'
 import { SelectField, StatusBanner } from '@/components/ui'
 import { apiFetch } from '@/lib/api'
-import { siteApiPath } from '@/lib/site'
+import { requestsUrl, siteApiPath } from '@/lib/site'
 import { storefrontUrl } from '@/lib/storefront'
 import styles from './leads.module.css'
 
@@ -64,7 +64,7 @@ function LeadCard({ row, saving, onChange }: {
       <footer className={styles.footer}>
         <span>{row.revision ? 'Заявка Office' : 'Сохранено в CMS'}</span>
         {p.pageSeconds != null && <span className={p.pageSeconds < 3 ? styles.failed : undefined}>
-          {p.pageSeconds < 3 && 'Возможный спам · '}До отправки с загрузки страницы — {p.pageSeconds} с
+          {p.pageSeconds < 3 && 'Возможный спам. '}До отправки с загрузки страницы — {p.pageSeconds} с
         </span>}
         {p.emailOk && <span>Письмо отправлено</span>}
         {p.crmOk && <span>Передано в СБИС</span>}
@@ -86,7 +86,13 @@ function LeadCard({ row, saving, onChange }: {
 }
 
 export default function LeadsPage() {
-  const { siteKey } = useActiveSite()
+  const { siteKey, site } = useActiveSite()
+  const id = useSearchParams().get('id')
+  const target = site.office_requests ? requestsUrl(siteKey, id) : null
+  useEffect(() => {
+    if (target) window.location.replace(target)
+  }, [target])
+  if (target) return <a href={target}>Открыть заявки в Office</a>
   return <Inbox key={siteKey} path={siteApiPath(siteKey, '/leads')} />
 }
 
@@ -137,7 +143,9 @@ function Inbox({ path }: { path: string }) {
       {rows.length > 1 && <button className="btn" onClick={() => setCompact(!list)}>
         {list ? 'Показать карточки' : 'Компактный список'}
       </button>}
-      <button className="btn btn-ghost" disabled={saving} onClick={() => refresh(v => v + 1)}>Обновить</button>
+      <button className="btn btn-ghost" disabled={saving} onClick={() => refresh(v => v + 1)} aria-label="Обновить заявки" title="Обновить заявки">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>
+      </button>
       {offset > 0 && <button className="btn btn-ghost" disabled={saving} onClick={() => setOffset(offset - 50)}>Назад</button>}
       {page?.more && <button className="btn btn-ghost" disabled={saving} onClick={() => setOffset(offset + 50)}>Далее</button>}
     </div>
@@ -154,7 +162,7 @@ function Inbox({ path }: { path: string }) {
           onClick={() => setExpanded(open ? null : row.id)}>
           <span>
             <strong>{leadTitle(row.payload)}</strong>
-            <small>{[row.payload.name, row.payload.city, row.payload.comment].filter(Boolean).join(' · ')}</small>
+            <small>{[row.payload.name, row.payload.city, row.payload.comment].filter(Boolean).join(', ')}</small>
           </span>
           <time dateTime={row.created_at}>{shortDate(row.created_at)}</time>
           <b>{states.find(state => state.value === row.status)?.label}</b>
