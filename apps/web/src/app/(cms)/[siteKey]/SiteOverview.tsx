@@ -6,7 +6,7 @@ import { useSiteResource } from '@/components/useSiteResource'
 import { botInitial, leadTitle, shortDate, states, type InboxPage, type Profile } from '@/lib/inbox'
 import { type DeploymentState, humanSync } from '@/lib/releases'
 import { type TaxonomyPayload } from '@/lib/slug'
-import { chatbotUrl, siteAppPath } from '@/lib/site'
+import { siteAppPath } from '@/lib/site'
 import { storefrontUrl } from '@/lib/storefront'
 import s from './overview.module.css'
 
@@ -52,11 +52,12 @@ function Bot() {
   const { siteKey } = useActiveSite()
   const bot = useSiteResource<Profile>('/chatbot')
   const profile = bot.data
+  const path = siteAppPath(siteKey, '/conversations')
   return (
     <section className={s.panel}>
       <div className={s.row}>
         <h2><IconChat /> Чат-бот</h2>
-        <a href={chatbotUrl(siteKey)}>Настройки →</a>
+        <Link href={path}>Настройки →</Link>
       </div>
       {!profile ? <Pending {...bot} /> : (
         <>
@@ -68,7 +69,7 @@ function Bot() {
           </div>
           <div className={s.row}>
             <span className="sites-meta">{profile.history_enabled ? 'История сохраняется' : 'Запись диалогов выключена'}</span>
-            <a href={chatbotUrl(siteKey, true)}>Диалоги →</a>
+            <Link href={path + '?view=history'}>Диалоги →</Link>
           </div>
         </>
       )}

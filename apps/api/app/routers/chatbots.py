@@ -40,13 +40,17 @@ def turn(site_key: str, body: Turn, config=Depends(settings_dep), params=Depends
 
 @router.get("/sites/{site_key}/conversations")
 def conversations(site_key: str, request: Request, response: Response, offset: int = Query(0, ge=0),
+                  conversation: UUID | None = None,
                   config=Depends(settings_dep),
                   principal=Depends(require_admin), db: Session = Depends(db_dep)):
     response.headers["Cache-Control"] = "private, no-store"
     if site_key in config.office_chatbot_sites.get(principal.org_id, []):
         scope(db, principal.org_id, site_key)
+        query = {"offset": offset}
+        if conversation:
+            query["conversation"] = str(conversation)
         return office_requests.bot_admin(config, request, principal, site_key,
-                                         suffix="/conversations", params={"offset": offset})
+                                         suffix="/conversations", params=query)
     params = scope(db, principal.org_id, site_key)
     rows = db.execute(text("""
         WITH recent AS (

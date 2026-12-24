@@ -69,12 +69,3 @@ export function resolveEntrySite(sites: Site[]): Site | null {
   }
   return null
 }
-
-export function chatbotUrl(siteKey: string, history = false, conversation?: string): string {
-  const office = process.env.NEXT_PUBLIC_OFFICE_URL || 'https://office.worldcashbox.ru'
-  const url = new URL('/chatbots', office)
-  url.searchParams.set('site', siteKey)
-  if (history) url.searchParams.set('view', 'history')
-  if (conversation) url.searchParams.set('conversation', conversation)
-  return url.href
-}

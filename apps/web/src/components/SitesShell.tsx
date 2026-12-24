@@ -27,7 +27,6 @@ import { Select } from '@/components/Select'
 import { TopbarAccount } from '@/components/TopbarAccount'
 import type { Site } from '@/lib/api'
 import {
-  chatbotUrl,
   pathWithinSite,
   remapPathToSite,
   siteAppPath,
@@ -249,6 +248,7 @@ export function SitesShell({
   const siteCapabilities: Record<string, Set<string>> = {
     evobox: new Set([
       'overview',
+      'promotions',
       'conversations',
       'leads',
       'products',
@@ -268,7 +268,7 @@ export function SitesShell({
     ...sections.map(({ id, suffix, label, icon: Icon, match }) => ({
       id,
       label,
-      href: id === 'conversations' ? chatbotUrl(siteKey) : siteAppPath(siteKey, suffix),
+      href: siteAppPath(siteKey, suffix),
       active: match(within),
       icon: <Icon size={18} />,
     })),
