@@ -6,7 +6,7 @@ import { leadTitle, shortDate, states, type Lead, type InboxPage } from '@/lib/i
 import { useActiveSite } from '@/components/ActiveSite'
 import { SelectField, StatusBanner } from '@/components/ui'
 import { apiFetch } from '@/lib/api'
-import { requestsUrl, siteApiPath } from '@/lib/site'
+import { siteApiPath } from '@/lib/site'
 import { storefrontUrl } from '@/lib/storefront'
 import styles from './leads.module.css'
 
@@ -86,13 +86,7 @@ function LeadCard({ row, saving, onChange }: {
 }
 
 export default function LeadsPage() {
-  const { siteKey, site } = useActiveSite()
-  const id = useSearchParams().get('id')
-  const target = site.office_requests ? requestsUrl(siteKey, id) : null
-  useEffect(() => {
-    if (target) window.location.replace(target)
-  }, [target])
-  if (target) return <a href={target}>Открыть заявки в Office</a>
+  const { siteKey } = useActiveSite()
   return <Inbox key={siteKey} path={siteApiPath(siteKey, '/leads')} />
 }
 
@@ -140,8 +134,13 @@ function Inbox({ path }: { path: string }) {
 
   return <div style={{ display: 'grid', gap: 16, overflowWrap: 'anywhere' }}>
     <div className="sites-actions">
-      {rows.length > 1 && <button className="btn" onClick={() => setCompact(!list)}>
-        {list ? 'Показать карточки' : 'Компактный список'}
+      {rows.length > 1 && <button className="btn btn-ghost" onClick={() => setCompact(!list)}
+        aria-label={list ? 'Показать карточки' : 'Компактный список'}
+        title={list ? 'Показать карточки' : 'Компактный список'}>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+          {list ? <><rect x="3" y="3" width="18" height="7" rx="1.5"/><rect x="3" y="14" width="18" height="7" rx="1.5"/></>
+            : <path d="M4 5h1m4 0h11M4 12h1m4 0h11M4 19h1m4 0h11"/>}
+        </svg>
       </button>}
       <button className="btn btn-ghost" disabled={saving} onClick={() => refresh(v => v + 1)} aria-label="Обновить заявки" title="Обновить заявки">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>
